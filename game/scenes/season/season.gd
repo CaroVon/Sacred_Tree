@@ -332,19 +332,7 @@ func _build() -> void:
 	rl.add_theme_color_override("font_color", Palette.INK)
 	rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rl.custom_minimum_size = Vector2(420, 0)
-	rl.text = "· 树心每次脉动输出：春 1、夏 2、秋 4、冬 8（第 y 年再 ×y）。
-· 选一张手牌（或拖到牌桌），虚线格就是可以接上的位置。每回合最多放 %d 张。
-· 养分沿枝干流动，遇到分叉就复制；所有末梢相加就是得分。
-· 花给相邻的其他末梢加养分；藤把挨着的末梢嫁接起来，养分相乘。
-· 修剪剪掉一张牌和它后面的所有枝（每回合 %d 次），剪下的牌回到手牌，下回合可再打出；手牌超过上限要弃牌。
-· 移栽把一张牌连同后面的枝整体挪到别的芽点（每回合 %d 次），成熟度保留。
-· 本季累计达标后可以提前收获，剩余每回合得 %d 养分。每季结束都会进集市。
-· 牌型：长茎（末梢深度 ≥6）该末梢 ×2；星芒（一张牌长出 3 条子枝）流出 ×2；闭环（藤的父牌同源）×2；对称 总分 ×1.5。
-· 牌桌：滚轮或触控板捏合缩放，右键拖动平移，双击右键或 F 复位。牌桌每年外扩一圈，树心每年多长 1 个芽点。
-· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点。
-· 每季超过目标 10 倍、100 倍、1000 倍，各多得 %d 养分。
-· 地块：%s。
-· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.PRUNES, Rules.TRANSPLANTS, Rules.HARVEST_SAP_PER_TURN, Rules.OVERKILL_SAP, Land.legend()]
+	rl.text = Rules.help_text()
 	rules_panel.add_child(rl)
 
 	# ---------- 右列：预计脉动 + 印章按钮 + 工具 ----------

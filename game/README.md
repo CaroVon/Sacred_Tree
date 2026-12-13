@@ -38,7 +38,10 @@ $G --path game -s tools/shot.gd -- season out.png 3 5    # 截图：场景、输
 $G --path game -s tools/tutorial_smoke.gd -- <截图目录>  # 自动走完新手指导，检查每步限制与存档不受影响
 $G --path game -s tools/readability_shots.gd -- <截图目录> # 截取图鉴、悬停流动、放置预览、不能放原因、结算单（会备份并还原存档）
 node tools/parity/export_fixtures.mjs shentree_prototype.html game/tests/fixtures/parity.json
+$G --headless --path game -s tools/play_harness.gd -- 1 stdin   # 文本试玩接口（LLM 模拟玩家用，见 tools/agents/playtest.py）
 ```
+- 设环境变量 `SHENTREE_SAVE_DIR=<目录>` 可把存档、收藏、设置改写到别处；自动化工具都应设置它，以免覆盖自己的存档。
+- 多 agent 开发流水线见仓库根目录的 `CLAUDE.md` 和 `docs/cycles/README.md`。
 
 ## 结构
 - `core/` 纯逻辑：`hex` 坐标、`card_def`/`cards` 牌定义与注册、`tree_model`/`tree_node` 牌桌、`land` 地块、`growth` 生长与修剪、`pulse` 脉动计分（成熟、牌型、季节、土地、器物）、`rules` 全部数值与目标、`run_state` 一局状态（三年×五季、天灾、器物、集市、存档）、`sim/bot` 平衡测试 AI。

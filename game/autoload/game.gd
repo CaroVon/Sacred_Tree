@@ -1,9 +1,11 @@
 extends Node
 ## 持有当前 RunState，负责场景切换与存档。场景之间不直接互相引用。
 
-const SAVE_PATH := "user://save.json"
+## 存档目录默认 user://；设环境变量 SHENTREE_SAVE_DIR 可改到别处（自动化工具 / agent 用，避免覆盖玩家存档、允许并行）。
+static var DATA_DIR: String = _data_dir()
+var SAVE_PATH: String = DATA_DIR.path_join("save.json")
 ## 多局之间的收藏与解锁。
-const PROFILE_PATH := "user://profile.json"
+var PROFILE_PATH: String = DATA_DIR.path_join("profile.json")
 const SCENES := {
 	&"menu": "res://scenes/menu/menu.tscn",
 	&"season": "res://scenes/season/season.tscn",
@@ -13,7 +15,7 @@ const SCENES := {
 	&"event": "res://scenes/event/event.tscn",
 }
 
-const SETTINGS_PATH := "user://settings.cfg"
+var SETTINGS_PATH: String = DATA_DIR.path_join("settings.cfg")
 const SFX := [&"place", &"prune", &"pulse", &"tip", &"click", &"win", &"lose",
 	&"slam", &"boom", &"pattern", &"chord", &"overkill", &"goal", &"flow", &"draw", &"reward", &"banner", &"season", &"shatter"]
 ## 音乐与环境音：按季节 / 天灾 / 场景选曲（文件在 assets/music、assets/ambience，由 tools/audio/synth_audio.py 合成）。
@@ -46,6 +48,14 @@ var _sfx: Dictionary = {}
 var _players: Array[AudioStreamPlayer] = []
 ## 正在做转场 wipe，避免连点时叠加。
 var _wiping: bool = false
+
+
+static func _data_dir() -> String:
+	var d := OS.get_environment("SHENTREE_SAVE_DIR")
+	if d == "":
+		return "user://"
+	DirAccess.make_dir_recursive_absolute(d)
+	return d
 
 
 func _ready() -> void:
