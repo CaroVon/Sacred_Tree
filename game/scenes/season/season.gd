@@ -9,6 +9,9 @@ var transplant_mode: bool = false
 var transplant_from: Vector2i = BoardView.NO_CELL
 var flash: Dictionary = {}
 var _hand_sig: String = ""
+## 修剪决策预览的缓存（RunState.prune_advice() 要逐格试剪，局面不变就不重算）。
+var _advice: Array = []
+var _advice_sig: String = ""
 
 var board: BoardView
 var hint: Label
@@ -559,6 +562,7 @@ func _refresh() -> void:
 		for c in run.last_calamity_hit:
 			warn[c] = Cards.calamity(run.calamity).display_name
 	board.warn = warn
+	_refresh_prune_advice()
 
 	lbl_season.text = run.season_label()
 	lbl_turn.text = "回合 %d/%d" % [mini(run.turn, run.turns_this_season()), run.turns_this_season()]
@@ -686,11 +690,18 @@ func _refresh_hint() -> void:
 	elif transplant_mode:
 		hint.text = "移栽%s：点亮的格子是新位置（整段枝随新朝向旋转）。右键或 Esc 取消。" % _nm(run.tree.at(transplant_from))
 	elif prune_mode:
-		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。"
+		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 下回合能打出的手牌最多，其次脉动损失最小。"
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
-		hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点。"
+		var adv := _prune_advice()
+		var redraw := "；也可以花 %d 养分重抽" % Rules.REDRAW_COST if run.can_redraw() else ""
+		if not adv.is_empty():
+			var a: Dictionary = adv[0]
+			hint.text = "手里的牌都打不出去：树上没有空芽点了。推荐修剪标出的%s（剪掉 %d 张，空芽点 %d→%d，下回合 %d 张手牌可打出）%s，或者「移栽」换个方向。" % [
+				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, a.playable_next, redraw]
+		else:
+			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点。" % redraw
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
@@ -831,7 +842,8 @@ func _on_cell_hovered(c: Vector2i) -> void:
 			board.highlight = Growth.subtree(run.tree, transplant_from)
 			var after := run.tree_after_transplant(transplant_from, c)
 			if after:
-				hint.text = "挪到这里：下次脉动 %s → %s" % [Pulse.big(now), Pulse.big(Pulse.resolve(after, run.ctx()).total)]
+				hint.text = "挪到这里：下次脉动 %s → %s，空芽点 %d → %d" % [Pulse.big(now), Pulse.big(Pulse.resolve(after, run.ctx()).total),
+					run.free_buds(), run.free_buds_of(after)]
 		board.queue_redraw()
 		return
 	if sel >= 0 and board.targets.has(c):
@@ -842,10 +854,12 @@ func _on_cell_hovered(c: Vector2i) -> void:
 			why = "新手指导这一步请按提示放在指定位置。"
 		hint.text = ("不能放在这里：" + why) if why != "" else "这里不能放。"
 	elif prune_mode and c != TreeModel.SEED_KEY and run.tree.has(c) and (tut == null or tut.prune_allowed(run, c)):
-		var pv := run.preview_prune(c)
-		if not pv.is_empty():
+		var a := _advice_at(c)
+		if not a.is_empty():
 			board.highlight = Growth.subtree(run.tree, c)
-			hint.text = "剪掉 %d 张，得 %d 养分；下次脉动 %s → %s" % [pv.count, pv.gain, Pulse.big(now), Pulse.big(pv.total)]
+			var buds: String = ("空出 %d 芽点" % a.buds_freed) if a.buds_freed > 0 else ("空芽点 %d→%d" % [a.buds_before, a.buds_after])
+			hint.text = "剪掉 %d 张：脉动 %s→%s，养分 +%d，%s，下回合 %d 张手牌可打出%s" % [a.count, Pulse.big(a.before), Pulse.big(a.after),
+				a.gain, buds, a.playable_next, "（推荐）" if c == board.prune_best else ""]
 	elif run.tree.has(c) and not board.is_animating() and not prune_mode:
 		_show_flow(c)
 	else:
@@ -939,6 +953,49 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	if after.total_mult != 1.0:
 		mult = "（整树 ×%s）" % Pulse.num(after.total_mult)
 	hint.text = "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
+
+
+## 修剪决策预览（教程里只保留允许剪的格子）；第一条是推荐格。局面不变时用缓存。
+func _prune_advice() -> Array:
+	var sig := "%d|%d|%d|%s|%s|%d|%d|%d|%d|%d" % [run.tree.size(), run.tree.next_order, run.turn, ",".join(run.hand.map(func(x): return String(x))),
+		str(run.hand_fresh), run.sap, run.prunes, run.next_tip_bonus, run.phase, run.season]
+	if sig != _advice_sig:
+		_advice_sig = sig
+		_advice = run.prune_advice()
+		if tut:
+			_advice = _advice.filter(func(a): return tut.prune_allowed(run, a.k))
+	return _advice
+
+
+func _advice_at(c: Vector2i) -> Dictionary:
+	for a in _prune_advice():
+		if a.k == c:
+			return a
+	return {}
+
+
+## 修剪模式：每个候选格浮出「−44 / +2芽」，推荐格加描边；手牌卡住时（不在修剪模式）也标出推荐格。
+func _refresh_prune_advice() -> void:
+	var tags := {}
+	var best := BoardView.NO_CELL
+	var stuck := tut == null and run.hand_stuck() and run.can_prune() and not transplant_mode and sel < 0
+	if prune_mode or stuck:
+		var adv := _prune_advice()
+		if not adv.is_empty():
+			best = adv[0].k
+		if prune_mode:
+			for a in adv:
+				tags[a.k] = _advice_tag(a)
+	board.prune_tags = tags
+	board.prune_best = best
+
+
+static func _advice_tag(a: Dictionary) -> String:
+	var l: int = a.loss
+	var b: int = a.buds_freed
+	var ls := ("−%s" % Pulse.big(l)) if l > 0 else (("+%s" % Pulse.big(-l)) if l < 0 else "±0")
+	var bs := ("+%d芽" % b) if b > 0 else (("−%d芽" % -b) if b < 0 else "±0芽")
+	return "%s / %s" % [ls, bs]
 
 
 func _nm(n: TreeNode) -> String:

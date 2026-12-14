@@ -1609,6 +1609,25 @@ func _draw() -> void:
 			draw_polyline(wp, Color(Palette.TERRA, 0.55 + 0.35 * breathe), 3.0 * k, true)
 			_pill(center_of(c) + Vector2(0, s * 0.55), String(warn[c]), int(13 * k), Color.WHITE, Color(Palette.TERRA, 0.92))
 
+	# ---------- 修剪预览：每个候选格的「−损失 / +芽点」小标签，推荐格加描边 ----------
+	if anim_t < 0.0:
+		for c in prune_tags:
+			if not t.has(c) or c == prune_best:
+				continue
+			var tag := String(prune_tags[c])
+			var fg := Palette.TERRA.darkened(0.05) if tag.begins_with("−") else Palette.OLIVE.darkened(0.15)
+			_pill(center_of(c) + Vector2(0, -s * 0.95), tag, int(12 * k), fg, Color(Palette.SHEET, 0.94 if c == hover else 0.82))
+		if prune_best != NO_CELL and t.has(prune_best):
+			var bp := _proj_hex(prune_best, 1.02, 0.02)
+			draw_colored_polygon(bp, Color(Palette.OCHRE, 0.16 + 0.10 * breathe))
+			bp.append(bp[0])
+			draw_polyline(bp, Color(Palette.OCHRE.lightened(0.15), 0.7 + 0.3 * breathe), 6.0 * k, true)
+			var top := center_of(prune_best) + Vector2(0, -s * 0.95)
+			if prune_tags.has(prune_best):
+				_pill(top, String(prune_tags[prune_best]), int(12 * k), Palette.INK, Color(Palette.SHEET, 0.96))
+				top.y -= 20.0 * k
+			_pill(top, "推荐" if prune_mode else "推荐修剪", int(13 * k), Color.WHITE, Color(Palette.OCHRE.darkened(0.1), 0.95))
+
 	# ---------- 悬停路径 ----------
 	if tracing:
 		_draw_trace3d(t, pulse, s, k, trace_reached)
