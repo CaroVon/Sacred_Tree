@@ -1020,7 +1020,7 @@ func _ensure_branch_reward(pool: Array[StringName]) -> void:
 func _loss_reason() -> String:
 	var gap := target() - score
 	if stuck_turns >= 2:
-		return "本季累计有 %d 个回合（不一定连续）一张牌都打不出去（没有空芽点）。树长满时，可以修剪、移栽，或在集市给牌加芽点。" % stuck_turns
+		return "本季累计有 %d 个回合（不一定连续）一张牌都打不出去（没有空芽点）。树长满时，可以修剪、移栽，或在集市给牌加芽点（末端牌也能加芽点）。" % stuck_turns
 	if gap <= target() / 10:
 		return "本季累计只差 %s（%d%%）。提前一回合再搭一个嫁接点，或者用养分重抽，可能就过了。" % [Pulse.big(gap), int(round(100.0 * gap / maxf(1.0, target())))]
 	if Rules.is_calamity(season):

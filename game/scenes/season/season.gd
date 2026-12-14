@@ -777,7 +777,7 @@ func _refresh_hint() -> void:
 			hint.text = "手里的牌都打不出去：树上没有空芽点了。推荐修剪标出的%s（剪掉 %d 张，空芽点 %d→%d，下回合 %d 张手牌可打出）%s，或者「移栽」换个方向。" % [
 				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, a.playable_next, redraw]
 		else:
-			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点。" % redraw
+			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点（末端牌也能加芽点）。" % redraw
 		if run.can_shed():
 			hint.text += "也可以「落叶」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
 		_set_hint_level(HintLevel.WARN)

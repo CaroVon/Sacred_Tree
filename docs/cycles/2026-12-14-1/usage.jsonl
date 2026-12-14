@@ -201,6 +201,7 @@
 {"t": "2026-12-14T08:36:21", "provider": "deepseek", "model": "deepseek-flash", "tag": "play:explorer", "secs": 2.1, "prompt_tokens": 1832, "completion_tokens": 358}
 {"t": "2026-12-14T08:36:24", "provider": "deepseek", "model": "deepseek-flash", "tag": "play:explorer", "secs": 2.3, "prompt_tokens": 1375, "completion_tokens": 128}
 {"t": "2026-12-14T08:43:19", "provider": "opencode", "model": "opencode-go/kimi-k3", "tag": "critique", "secs": 40.8, "prompt_tokens": null, "completion_tokens": null}
+{"t": "2026-12-14T11:19:25", "provider": "deepseek", "model": "deepseek-flash", "tag": "", "secs": 7.3, "prompt_tokens": 5468, "completion_tokens": 1739}
 {"t": "2026-12-14T11:23:15", "provider": "minimax", "model": "MiniMax-M4", "tag": "audit_art:berry", "secs": 6.8, "prompt_tokens": 1243, "completion_tokens": 255}
 {"t": "2026-12-14T11:23:16", "provider": "minimax", "model": "MiniMax-M4", "tag": "audit_art:standee_forge_phoenix", "secs": 7.6, "prompt_tokens": 1073, "completion_tokens": 332}
 {"t": "2026-12-14T11:23:17", "provider": "minimax", "model": "MiniMax-M4", "tag": "audit_art:standee_gear_cog", "secs": 8.3, "prompt_tokens": 1303, "completion_tokens": 379}
