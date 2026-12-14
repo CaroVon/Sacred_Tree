@@ -293,17 +293,34 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+## 效果说明的字号：先用大号，放不下缩一档；再放不下就在末尾省略（悬停看全文）。
+## 最小档在 1600×900 下约 12.5px，不再更小。
+const DESC_FS := [17, 16, 15]
+
+
 ## 效果说明：一块浅底，写完整的效果文字。
 func _draw_desc(def: CardDef, rect: Rect2) -> void:
 	draw_rect(rect, Color(Palette.SHEET, 0.92))
 	draw_rect(rect, Color(Palette.INK, 0.25), false, 1.0)
 	var f := Palette.body()
-	var fs := 16
 	var txt := def.desc
 	if def.rarity >= 2:
 		txt = "【传说】" + txt
-	draw_multiline_string(f, rect.position + Vector2(8, 4 + fs), txt, HORIZONTAL_ALIGNMENT_LEFT,
-		rect.size.x - 16, fs, int((rect.size.y - 6) / (fs + 4)), Palette.INK)
+	var fit := fit_desc(f, txt, Vector2(rect.size.x - 16, rect.size.y - 8))
+	draw_multiline_string(f, rect.position + Vector2(8, 4 + f.get_ascent(fit[1])), fit[0], HORIZONTAL_ALIGNMENT_LEFT,
+		rect.size.x - 16, fit[1], -1, Palette.INK)
+
+
+## 让一段说明放进 box：返回 [文字, 字号]。字号按 DESC_FS 逐档缩小，最小档仍放不下就截断加「…」。
+static func fit_desc(f: Font, txt: String, box: Vector2) -> Array:
+	for fs in DESC_FS:
+		if f.get_multiline_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, box.x, fs).y <= box.y:
+			return [txt, fs]
+	var fs_min: int = DESC_FS[-1]
+	var n := txt.length() - 1
+	while n > 0 and f.get_multiline_string_size(txt.left(n) + "…", HORIZONTAL_ALIGNMENT_LEFT, box.x, fs_min).y > box.y:
+		n -= 1
+	return [txt.left(n) + "…", fs_min]
 
 
 ## 紧凑版（图鉴）：博物馆展签——衬纸里装一幅图版，下面一块展签写牌名和类别。

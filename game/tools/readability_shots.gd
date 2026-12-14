@@ -93,10 +93,55 @@ func _go() -> void:
 	sc.board._set_hover(Vector2i(9999, 9999))
 	if sc.sel >= 0:
 		sc._select(sc.sel)
+	# 悬停靠近树心的一张牌：信息卡不能盖住光标所在格
+	var near: Vector2i = run.tree.at(TreeModel.SEED_KEY).children[0]
+	sc.board._set_hover(near)
+	await _wait_ms(900)
+	await _shot("season_hover_center")
+	# 再悬停另一侧的末梢，看信息卡换边
+	var far: Vector2i = run.preview().tip_list[0]
+	for t in run.preview().tip_list:
+		if sc.board.center_of(t).x > sc.board.center_of(far).x:
+			far = t
+	sc.board._set_hover(far)
+	await _wait_ms(900)
+	await _shot("season_hover_right")
+	sc.board._set_hover(Vector2i(9999, 9999))
 	game.reduce_motion = true
 	sc._end_turn()
 	await _wait_ms(400)
 	await _shot("season_sheet")
+
+	# 警告档提示条：手牌全打不出去
+	var stuck := RunState.create(5)
+	stuck.tree.land.clear()
+	for d in Growth.SEED_PORTS:
+		var tg := Growth.Target.new()
+		tg.parents.assign([Vector2i.ZERO])
+		tg.facing = d
+		Growth.place(stuck.tree, &"fruit", Hex.DIRS[d], tg)
+	stuck.hand.assign([&"stem", &"fork"])
+	stuck.hand_fresh.assign([false, false])
+	game.run = stuck
+	game.goto(&"season")
+	await _wait_ms(1400)
+	await _shot("season_hint_stuck")
+
+	# 集市：长描述的牌 + 提示条
+	var mk := RunState.create(33)
+	mk.call("_open_market")
+	mk.market_cards.assign([&"star_chart", &"star_retro", &"mirror_myriad", &"forge_phoenix", &"seal_box"])
+	mk.sap = 999
+	game.run = mk
+	game.goto(&"market")
+	await _wait_ms(1600)
+	await _shot("market")
+
+	# 主菜单（左下说明）
+	game.reduce_motion = true
+	game.goto(&"menu")
+	await _wait_ms(1600)
+	await _shot("menu")
 	_restore_save()
 	quit()
 

@@ -270,26 +270,16 @@ func _build() -> void:
 	relic_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(relic_bar)
 	hint_box = PanelContainer.new()
-	var hsb := StyleBoxFlat.new()
-	hsb.bg_color = Color(Palette.SHEET, 0.92)
-	hsb.border_color = Color(Palette.OCHRE, 0.8)
-	hsb.border_width_top = 1
-	hsb.border_width_bottom = 1
-	hsb.content_margin_left = 18
-	hsb.content_margin_right = 18
-	hsb.content_margin_top = 5
-	hsb.content_margin_bottom = 5
-	hint_box.add_theme_stylebox_override("panel", hsb)
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(hint_box)
 	hint = Label.new()
 	hint.theme_type_variation = &"SoftLabel"
-	hint.add_theme_color_override("font_color", Palette.INK)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(900, 0)
+	hint.custom_minimum_size = Vector2(820, 0)
 	hint_box.add_child(hint)
+	_set_hint_level(HintLevel.NORMAL)
 
 	# ---------- 右上：小按钮 ----------
 	var tr := HBoxContainer.new()
@@ -678,7 +668,42 @@ func _refresh_hand() -> void:
 	b_end.urge = run.phase == RunState.Phase.PLAY and (run.plays <= 0 or hand_view.cards().all(func(c): return c.disabled))
 
 
+## 提示丝带的两档：普通说明 / 关键警告（卡死、季末枯萎、放下后封死芽点这类会直接输分的情况）。
+enum HintLevel { NORMAL, WARN }
+var hint_level: int = -1
+
+
+## 设置提示丝带的文字和档位。警告档用赭红底、奶白粗字、字号 +2，一眼能和普通说明区分。
+func _set_hint(text: String, level: int = HintLevel.NORMAL) -> void:
+	hint.text = text
+	_set_hint_level(level)
+
+
+func _set_hint_level(level: int) -> void:
+	if level == hint_level:
+		return
+	hint_level = level
+	var warn := level == HintLevel.WARN
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(Palette.TERRA.darkened(0.12), 0.96) if warn else Color(Palette.SHEET, 0.96)
+	sb.border_color = Palette.GOLD if warn else Color(Palette.OCHRE, 0.9)
+	sb.border_width_top = 2 if warn else 1
+	sb.border_width_bottom = 2 if warn else 1
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 7 if warn else 6
+	sb.content_margin_bottom = 7 if warn else 6
+	if warn:
+		sb.shadow_color = Color(Palette.INK, 0.35)
+		sb.shadow_size = 6
+	hint_box.add_theme_stylebox_override("panel", sb)
+	hint.add_theme_color_override("font_color", Palette.CREAM if warn else Palette.INK)
+	hint.add_theme_font_override("font", Palette.body() if warn else Palette.caption())
+	hint.add_theme_font_size_override("font_size", 22 if warn else 19)
+
+
 func _refresh_hint() -> void:
+	_set_hint_level(HintLevel.NORMAL)
 	if run.phase == RunState.Phase.DISCARD:
 		hint.text = "手牌超过上限 %d：点手牌弃掉，还需弃 %d 张。" % [run.hand_limit(), run.overflow()]
 	elif transplant_mode and transplant_from == BoardView.NO_CELL:
@@ -690,11 +715,11 @@ func _refresh_hint() -> void:
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
-		hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点。"
+		_set_hint("手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点。", HintLevel.WARN)
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
-		hint.text = "冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size()
+		_set_hint("冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size(), HintLevel.WARN)
 	elif tut and _tut_action != "":
 		hint.text = "新手指导：" + _tut_action
 	else:
@@ -737,7 +762,7 @@ func _on_cell_clicked(c: Vector2i) -> void:
 		if transplant_from == BoardView.NO_CELL:
 			if c != TreeModel.SEED_KEY and run.tree.has(c):
 				if run.transplant_targets(c).is_empty():
-					hint.text = "%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c))
+					_set_hint("%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c)))
 					return
 				transplant_from = c
 				Game.sfx(&"click", 1.1)
@@ -817,6 +842,7 @@ func _resonance_up(f: StringName, tier: int) -> void:
 
 
 func _on_cell_hovered(c: Vector2i) -> void:
+	_set_hint_level(HintLevel.NORMAL)
 	var now := run.preview().total
 	board.highlight = {}
 	board.delta = {}
@@ -852,7 +878,7 @@ func _on_cell_hovered(c: Vector2i) -> void:
 		_refresh_hint()
 		var lt := run.tree.land_at(c)
 		if lt != Land.Type.PLAIN:
-			hint.text = "%s：%s" % [Land.name_of(lt), Land.desc_of(lt)]
+			_set_hint("%s：%s" % [Land.name_of(lt), Land.desc_of(lt)])
 	board.queue_redraw()
 
 
