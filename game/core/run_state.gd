@@ -1244,7 +1244,13 @@ func owned_counts() -> Dictionary:
 
 ## 牌桌上空着、能长新牌的芽点数（按一张普通的茎来数）。
 func free_buds() -> int:
-	return Growth.targets_for(tree, &"stem", ctx()).size()
+	return free_buds_after(tree)
+
+
+## 任意一棵树（例如放牌预览后的树）上的空芽点数，数法与 free_buds() 相同。
+## 注意按「茎」来数：有最小深度要求的牌实际能放的位置可能更少。
+func free_buds_after(t: TreeModel) -> int:
+	return Growth.targets_for(t, &"stem", ctx()).size()
 
 
 ## 手里有牌、但一张都打不出去（且还有出牌次数）。

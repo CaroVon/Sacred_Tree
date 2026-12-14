@@ -35,6 +35,8 @@ var delta: Dictionary = {}
 var warn: Dictionary = {}
 ## 选中手牌悬停目标格时画的半透明预览牌。
 var ghost_type: StringName = &""
+## 预览牌描红：这一步放下去会封死整棵树（放后 0 个空芽点）。
+var ghost_alert: bool = false
 var show_buds: bool = true
 var show_labels: bool = true
 
@@ -743,6 +745,8 @@ func _draw_ghost(gt: StringName, s: float, k: float) -> void:
 		for par in info.parents:
 			draw_line(center_of(par), p, Color(Palette.INK, 0.45), 4.4 * k, true)
 	_hex(p, s - 6, Color(Palette.SHEET, 0.8))
+	if ghost_alert:
+		_hex_outline(p, s - 4, Color(Palette.TERRA, 0.95), 4.0 * k)
 	_hex_outline(p, s - 11, Color(Palette.card_color(def.color_key), 0.85), 3.0 * k)
 	_text_outlined(Palette.title_for(def.display_name), p + Vector2(0, 4 * k), def.display_name,
 		int((17 if def.display_name.length() < 3 else 13) * k), Color(Palette.INK, 0.75))

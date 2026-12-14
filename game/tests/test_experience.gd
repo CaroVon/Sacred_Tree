@@ -56,6 +56,32 @@ func test_reward_guarantees_branch_when_buds_low() -> void:
 		s.season = 1
 
 
+func test_free_buds_after_last_bud_sealed() -> void:
+	var s := _bare_run(4)
+	# 树心三个芽点先用末端牌堵上两个，只剩最后一个
+	for d in Growth.SEED_PORTS.slice(0, 2):
+		Growth.place(s.tree, &"fruit", Hex.DIRS[d], _t([Vector2i.ZERO], d))
+	check_eq(s.free_buds(), 1)
+	check_eq(s.free_buds_after(s.tree), s.free_buds(), "free_buds_after(current tree) == free_buds()")
+	s.hand.clear()
+	s.hand_fresh.clear()
+	for id in [&"fruit", &"stem"]:
+		s.hand.append(id)
+		s.hand_fresh.append(false)
+	s.plays = 3
+	var tg := s.targets_for_hand(0)
+	check_eq(tg.size(), 1, "only the last bud is open")
+	var k: Vector2i = tg.keys()[0]
+	var after := s.tree_after_place(0, k)
+	check(after != null)
+	check_eq(s.free_buds_after(after), 0, "placing the end card seals the tree")
+	check_eq(s.free_buds(), 1, "preview does not change the live tree")
+	check(s.place(0, k))
+	check_eq(s.free_buds(), 0)
+	check_eq(s.free_buds_after(s.tree), s.free_buds())
+	check(s.hand_stuck(), "the remaining stem cannot be played")
+
+
 func test_calamity_return_does_not_force_discard() -> void:
 	var s := _bare_run()
 	var prev := Vector2i.ZERO
