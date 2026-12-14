@@ -305,6 +305,114 @@ func preview_prune(k: Vector2i) -> Dictionary:
 	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, compost_extra()), "total": Pulse.resolve(t, c).total}
 
 
+## 修剪决策预览：每个现在能剪的格子一条，只给客观数据（不修改状态）。
+## 每条：{k 格子, count 剪掉张数, before/after 下次脉动 A→B, loss = before − after（负数表示剪了反而涨）,
+##        gain 得到的养分（与 prune() 实得一致）, buds_before/buds_after 空芽点, buds_freed = after − before,
+##        playable_next 下回合手里能打出的张数（现有手牌 + 剪下回手的牌，按剪后的牌桌和剪后的养分算；不含新抽的牌）,
+##        plays_next 下回合的出牌次数}。
+## 排序（公开的推荐公式）：min(playable_next, plays_next) 多的在前（能打满就不再多算）→ loss 小的在前
+##   → gain 多的在前 → 坐标 (x, y) 小的在前。
+## 第一条就是推荐格。不能剪时返回空数组。
+func prune_advice() -> Array:
+	var out: Array = []
+	if not can_prune():
+		return out
+	var c := ctx()
+	var before := Pulse.resolve(tree, c).total
+	var pr := preview()
+	var buds_before := free_buds()
+	var plays_next := Rules.plays_per_turn(season)
+	for n: TreeNode in tree.nodes.values():
+		if n.is_seed():
+			continue
+		var set := Growth.subtree(tree, n.key)
+		var tip := Growth.prune_tip_bonus(tree, set)
+		var c2 := ctx()
+		c2.tip_bonus += tip
+		# 与 prune() 一致：剪下时的流出按加上落叶加成后的预览来折算
+		var gain := _prune_sap(set, pr if tip == 0 else Pulse.resolve(tree, c2))
+		var t := tree.copy()
+		Growth.remove_set(t, set)
+		var res_after := Pulse.resolve(t, c2)
+		var after := res_after.total
+		var cards: Array[StringName] = hand.duplicate()
+		for x in set:
+			if not tree.at(x).def().exhaust_on_prune:
+				cards.append(tree.at(x).type)
+		var sap_after := sap + gain
+		var can_by_type := {}
+		var playable := 0
+		for ty in cards:
+			if not can_by_type.has(ty):
+				var d := Cards.get_def(ty)
+				can_by_type[ty] = sap_after >= d.play_cost and _fits(t, d, c2, res_after)
+			if can_by_type[ty]:
+				playable += 1
+		var buds_after := _grow_cells(t, Cards.get_def(&"stem"), c2).size()
+		out.append({"k": n.key, "count": set.size(), "before": before, "after": after, "loss": before - after,
+			"gain": gain, "buds_before": buds_before, "buds_after": buds_after,
+			"buds_freed": buds_after - buds_before, "playable_next": playable, "plays_next": plays_next})
+	out.sort_custom(_advice_better)
+	return out
+
+
+## 某张牌在树 t 上是否有能放的格子（与 Growth.targets_for(...) 非空等价，但非嫁接牌不必重算脉动）。
+## pulse 为 t 的脉动结果（嫁接牌判断父牌要用）。
+static func _fits(t: TreeModel, d: CardDef, c: Pulse.Context, pulse: Pulse.Result) -> bool:
+	if not d.is_graft():
+		return not _grow_cells(t, d, c).is_empty()
+	for cell in Hex.all_cells(t.radius):
+		if not Growth.can_grow_on(t, cell):
+			continue
+		var ps := 0
+		for nb in Hex.neighbors(cell):
+			if Growth.graft_parent_ok(t, d, nb, pulse):
+				ps += 1
+		if ps >= d.graft_min:
+			return true
+	return false
+
+
+## 非嫁接牌在树 t 上能放的格子集合（与 Growth.targets_for 的键相同）。
+static func _grow_cells(t: TreeModel, d: CardDef, c: Pulse.Context) -> Dictionary:
+	var out := {}
+	for n: TreeNode in t.nodes.values():
+		if d.min_depth > 0 and n.depth + 1 < d.min_depth:
+			continue
+		for dir in Growth.ports_of(n, c):
+			var cell: Vector2i = n.key + Hex.DIRS[dir]
+			if Growth.can_grow_on(t, cell):
+				out[cell] = true
+	return out
+
+
+static func _advice_better(a: Dictionary, b: Dictionary) -> bool:
+	var pa := mini(a.playable_next, a.plays_next)
+	var pb := mini(b.playable_next, b.plays_next)
+	if pa != pb:
+		return pa > pb
+	if a.loss != b.loss:
+		return a.loss < b.loss
+	if a.gain != b.gain:
+		return a.gain > b.gain
+	var ka: Vector2i = a.k
+	var kb: Vector2i = b.k
+	return ka.x < kb.x if ka.x != kb.x else ka.y < kb.y
+
+
+## 剪掉 set 实得的养分（基础 + 堆肥桶 + 剪下时按流出折算的部分）；pr 为剪之前的脉动预览。
+func _prune_sap(set: Dictionary, pr: Pulse.Result) -> int:
+	var gain := Growth.prune_gain(tree, set, compost_extra())
+	for x in set:
+		gain += mini(int(floor(int(pr.out.get(x, 0)) * tree.at(x).def().prune_out_sap)), Rules.PRUNE_OUT_SAP_CAP)
+	return gain
+
+
+## 任意一棵树上空着的芽点数（与 free_buds() 同一口径）。
+func free_buds_of(t: TreeModel) -> int:
+	return Growth.targets_for(t, &"stem", ctx()).size()
+
+
 # ---------- 回合内行动 ----------
 
 func draw() -> void:

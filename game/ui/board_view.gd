@@ -33,6 +33,9 @@ var node_pick: Dictionary = {}     # Vector2i -> true（集市里可选的牌）
 var delta: Dictionary = {}
 ## 警示标记：Vector2i -> 短文字（冬季将枯萎的末梢「枯」、刚被天灾打中的格子「灾」）。
 var warn: Dictionary = {}
+## 修剪预览：Vector2i -> 小标签（「−44 / +2芽」）；prune_best 是推荐格（画「推荐」描边）。
+var prune_tags: Dictionary = {}
+var prune_best: Vector2i = NO_CELL
 ## 选中手牌悬停目标格时画的半透明预览牌。
 var ghost_type: StringName = &""
 ## 预览牌描红：这一步放下去会封死整棵树（放后 0 个空芽点）。
