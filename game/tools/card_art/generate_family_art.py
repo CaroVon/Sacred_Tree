@@ -259,10 +259,22 @@ REDO = [
     # 器物与地块
     "relic_cut_badge_gear", "relic_cut_badge_coin", "relic_cut_badge_mirror", "relic_cut_badge_seal",
     "relic_cut_twofaced", "relic_cut_signet", "relic_cut_timebox", "land_ore", "land_goldsand",
+    # 2026-12-14 补：审图时漏掉的（日式金箔 / 写实风景 / 写实厚涂）
+    "coin_copper", "mirror_echo", "standee_forge_phoenix",
 ]
 
+# REDO 里的图重画时统一追加：禁文字 / 宗教 / 东方 / 写实厚涂，画风锚定 berry.png 与 standee_gear_cog.png
+REDO_SUFFIX = (" ANCHOR STYLE: flat matte European print with fine engraved line work and subtle paper grain, "
+               "muted Mediterranean colours, like a vintage engraved natural-history plate. "
+               "FORBIDDEN: any text, letters, numbers, Chinese or Japanese characters, gibberish writing, "
+               "religious symbols, Oriental or Japanese patterns, cloud scrolls, Chinese architecture, "
+               "photorealistic or glossy digital painting, 3D render.")
 
-def trim(p: str) -> str:
+
+def trim(p: str, cid: str = "") -> str:
+    if cid in REDO:
+        p = p if len(p) <= 1460 - len(REDO_SUFFIX) else p[:1455 - len(REDO_SUFFIX)].rsplit(" ", 1)[0]
+        return p + REDO_SUFFIX
     return p if len(p) <= 1460 else p[:1455].rsplit(" ", 1)[0]
 
 
@@ -270,18 +282,18 @@ def jobs() -> list[tuple[str, str, str, str, int, object]]:
     """(id, 中文名, 种类, prompt, size, 抠图方式) 全部任务。"""
     out = []
     for cid, (cn, fam, motif) in CARDS.items():
-        out.append((cid, cn, "cards", trim(PLATE_PROMPT.format(motif=motif, **style(fam))), 0, None))
+        out.append((cid, cn, "cards", trim(PLATE_PROMPT.format(motif=motif, **style(fam)), cid), 0, None))
         sm = STANDEE_MOTIF.get(cid, motif)
-        out.append((f"standee_{cid}", cn, "standees", trim(STANDEE_PROMPT.format(motif=sm, **style(fam))), 768, "soft"))
+        out.append((f"standee_{cid}", cn, "standees", trim(STANDEE_PROMPT.format(motif=sm, **style(fam)), f"standee_{cid}"), 768, "soft"))
     for rid, (cn, fam, motif) in RELICS.items():
         if fam:
             prompt = OBJECT_PROMPT.format(motif=motif, **style(fam))
         else:  # 通用器物沿用古木图册风
             prompt = ga.OBJECT_PROMPT.format(motif=motif)
-        out.append((f"relic_cut_{rid}", cn, "relics", trim(prompt), 768, True))
+        out.append((f"relic_cut_{rid}", cn, "relics", trim(prompt, f"relic_cut_{rid}"), 768, True))
     for tid, (cn, motif) in TILES.items():
         prompt = TILE_OVERRIDE.get(tid) or (ga.TILE_PROMPT.format(motif=motif) + CULTURE + " No writing anywhere.")
-        out.append((tid, cn, "tiles", trim(prompt), 0, None))
+        out.append((tid, cn, "tiles", trim(prompt, tid), 0, None))
     return out
 
 
