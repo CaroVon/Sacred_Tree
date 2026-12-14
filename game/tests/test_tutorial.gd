@@ -20,7 +20,7 @@ func _all_terms(tut: Tutorial) -> Array:
 
 func test_every_marked_term_has_entry() -> void:
 	var terms := _all_terms(Tutorial.new())
-	for w in ["枯萎", "空芽点", "嫁接点", "末梢", "落叶"]:
+	for w in ["枯萎", "空芽点", "嫁接点", "末梢", "落叶", "疏枝"]:
 		check(terms.has(w), "指导里应出现可悬停的「%s」" % w)
 	for w in terms:
 		check(Glossary.SHORT.has(w), "名词「%s」没有悬停词条" % w)

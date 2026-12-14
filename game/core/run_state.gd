@@ -78,7 +78,7 @@ var history: Array = []
 var best_pulse: Dictionary = {}
 var best_tip: Dictionary = {}
 var stuck_turns: int = 0
-## 落叶（卡死时的出口）：本季是否已用过；本回合是否还留着落叶给的那次修剪（它没有堆肥桶加成）。
+## 疏枝（卡死时的出口）：本季是否已用过；本回合是否还留着疏枝给的那次修剪（它没有堆肥桶加成）。
 var shed_used: bool = false
 var shed_prune: bool = false
 ## 本局累计无牌可打的回合数（复盘用）与上一季的超额档位（界面显示）。
@@ -253,7 +253,7 @@ func can_prune() -> bool:
 	return phase == Phase.PLAY and prunes > 0 and tree.size() > 1
 
 
-## 落叶：手牌全部打不出时，可弃 1 张手牌换 1 养分，并获得本回合 1 次免费修剪；每季限 1 次。
+## 疏枝：手牌全部打不出时，可弃 1 张手牌换 1 养分，并获得本回合 1 次免费修剪；每季限 1 次。
 ## c 为计分规则（默认当前规则）；原型规则（Pulse.Context.prototype）下不生效。
 func can_shed(c: Pulse.Context = null) -> bool:
 	if c == null:
@@ -261,7 +261,7 @@ func can_shed(c: Pulse.Context = null) -> bool:
 	return c.relief and not shed_used and hand_stuck()
 
 
-## 落叶：弃掉第 i 张手牌（进弃牌堆），+Rules.SHED_SAP 养分，本回合修剪次数 +1。
+## 疏枝：弃掉第 i 张手牌（进弃牌堆），+Rules.SHED_SAP 养分，本回合修剪次数 +1。
 func shed(i: int) -> bool:
 	if i < 0 or i >= hand.size() or not can_shed():
 		return false
@@ -271,12 +271,12 @@ func shed(i: int) -> bool:
 	prunes += 1
 	shed_used = true
 	shed_prune = true
-	add_log("落叶：弃掉%s，得 %d 养分，本回合多 1 次修剪" % [Cards.get_def(t).display_name, Rules.SHED_SAP])
+	add_log("疏枝：弃掉%s，得 %d 养分，本回合多 1 次修剪" % [Cards.get_def(t).display_name, Rules.SHED_SAP])
 	changed.emit()
 	return true
 
 
-## 这次修剪是否用的是落叶给的那次（按最后一次算）：它没有堆肥桶加成，落叶不和堆肥桶叠加。
+## 这次修剪是否用的是疏枝给的那次（按最后一次算）：它没有堆肥桶加成，疏枝不和堆肥桶叠加。
 func _prune_compost_extra() -> int:
 	if shed_prune and prunes <= 1:
 		return 0

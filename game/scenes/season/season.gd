@@ -4,7 +4,7 @@ extends Control
 var run: RunState
 var sel: int = -1
 var prune_mode: bool = false
-## 落叶模式：点一张手牌弃掉（卡死时的出口）。
+## 疏枝模式：点一张手牌弃掉（卡死时的出口）。
 var shed_mode: bool = false
 ## 移栽模式：先点要挪的牌（transplant_from），再点新位置。
 var transplant_mode: bool = false
@@ -238,7 +238,7 @@ func _build() -> void:
 	lbl_acts = _row(sv, "可放 / 剪 / 移栽", "")[1]
 	var buds_row := _row(sv, "空芽点", "")
 	lbl_buds = buds_row[1]
-	buds_row[0].tooltip_text = "树上空着、还能长新牌的芽点数（按一张普通的茎来数；有深度要求的牌能放的位置可能更少）。\n降到 0 时手牌就放不上去了，只能靠修剪、移栽、重抽或落叶腾出位置。"
+	buds_row[0].tooltip_text = "树上空着、还能长新牌的芽点数（按一张普通的茎来数；有深度要求的牌能放的位置可能更少）。\n降到 0 时手牌就放不上去了，只能靠修剪、移栽、重抽或疏枝腾出位置。"
 	buds_row[0].mouse_filter = Control.MOUSE_FILTER_STOP
 	var heat_row := _row(sv, "火候 / 已燃烧", "")
 	lbl_heat = heat_row[1]
@@ -403,7 +403,7 @@ func _build() -> void:
 	b_transplant.tooltip_text = "把一张牌连同它后面的枝整体挪到另一个空芽点，保留成熟度。每回合 %d 次。" % Rules.TRANSPLANTS
 	b_redraw = _button(right, "重抽手牌（%d 养分）　[R]" % Rules.REDRAW_COST)
 	b_redraw.pressed.connect(_redraw)
-	b_shed = _button(right, "落叶　[S]")
+	b_shed = _button(right, "疏枝　[S]")
 	b_shed.pressed.connect(_toggle_shed)
 	b_shed.tooltip_text = "手牌全部打不出时可用，每季 1 次：弃掉 1 张手牌，得 %d 养分，并获得本回合 1 次免费修剪（这次修剪没有堆肥桶加成）。" % Rules.SHED_SAP
 	b_shed.visible = false
@@ -647,7 +647,7 @@ func _refresh() -> void:
 	if shed_mode and not run.can_shed():
 		shed_mode = false
 	b_shed.visible = tut == null and (run.can_shed() or shed_mode)
-	b_shed.text = "取消落叶　[S]" if shed_mode else "落叶（本季 1 次）　[S]"
+	b_shed.text = "取消疏枝　[S]" if shed_mode else "疏枝（本季 1 次）　[S]"
 	b_shed.theme_type_variation = &"ActiveButton" if shed_mode else &"PrimaryButton"
 	# 手牌全都打不出去：把修剪、移栽亮出来
 	if run.hand_stuck() and tut == null:
@@ -707,7 +707,7 @@ func _refresh_hand() -> void:
 			ch.note = "点击弃掉"
 			ch.note_alert = true
 		elif shed_mode:
-			ch.note = "点击落叶：弃掉换 %d 养分" % Rules.SHED_SAP
+			ch.note = "点击疏枝：弃掉换 %d 养分" % Rules.SHED_SAP
 			ch.note_alert = true
 		elif run.is_fresh(ch.index):
 			ch.note = "刚剪下：下回合可用"
@@ -765,7 +765,7 @@ func _refresh_hint() -> void:
 	elif transplant_mode:
 		hint.text = "移栽%s：点亮的格子是新位置（整段枝随新朝向旋转）。右键或 Esc 取消。" % _nm(run.tree.at(transplant_from))
 	elif shed_mode:
-		hint.text = "落叶：点一张手牌弃掉，得 %d 养分，并获得本回合 1 次免费修剪。每季只能用 1 次。按 S 或 Esc 取消。" % Rules.SHED_SAP
+		hint.text = "疏枝：点一张手牌弃掉，得 %d 养分，并获得本回合 1 次免费修剪。每季只能用 1 次。按 S 或 Esc 取消。" % Rules.SHED_SAP
 	elif prune_mode:
 		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 下回合能打出的手牌最多，其次脉动损失最小。"
 	elif sel >= 0:
@@ -780,7 +780,7 @@ func _refresh_hint() -> void:
 		else:
 			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点（末端牌也能加芽点）。" % redraw
 		if run.can_shed():
-			hint.text += "也可以「落叶」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
+			hint.text += "也可以「疏枝」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
 		_set_hint_level(HintLevel.WARN)
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
@@ -1051,7 +1051,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	board.ghost_alert = seal
 	var text := "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
 	if seal:
-		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或落叶。%s" % [buds, text]
+		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或疏枝。%s" % [buds, text]
 	else:
 		text += "%s%s。" % ["" if parts.is_empty() else "；", buds]
 	_set_hint(text, HintLevel.WARN if seal else HintLevel.NORMAL)
@@ -1191,7 +1191,7 @@ func _toggle_shed() -> void:
 	_refresh()
 
 
-## 落叶：弃掉第 i 张手牌；成功后直接进入修剪模式，用掉送的那次修剪。
+## 疏枝：弃掉第 i 张手牌；成功后直接进入修剪模式，用掉送的那次修剪。
 func _shed(i: int) -> void:
 	shed_mode = false
 	if not run.shed(i):

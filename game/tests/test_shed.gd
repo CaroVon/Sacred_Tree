@@ -1,5 +1,5 @@
 extends "res://tests/base_test.gd"
-## 落叶：手牌全部打不出时弃 1 张换养分 + 本回合 1 次免费修剪；每季限 1 次；不和堆肥桶叠加；原型规则下不生效。
+## 疏枝：手牌全部打不出时弃 1 张换养分 + 本回合 1 次免费修剪；每季限 1 次；不和堆肥桶叠加；原型规则下不生效。
 
 
 func _t(parents: Array, facing: int) -> Growth.Target:
@@ -110,7 +110,7 @@ func test_normal_prune_keeps_compost_after_shed() -> void:
 
 
 func test_shed_sap_unlocks_costed_card() -> void:
-	# 商会：商队要 3 养分才能打出；养分不足也算卡死，落叶的 1 养分可以补上缺口
+	# 商会：商队要 3 养分才能打出；养分不足也算卡死，疏枝的 1 养分可以补上缺口
 	var s := RunState.create(1)
 	s.tree.land.clear()
 	s.hand.assign([&"coin_caravan", &"coin_caravan"])

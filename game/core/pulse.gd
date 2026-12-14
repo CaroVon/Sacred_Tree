@@ -88,7 +88,7 @@ class Context:
 	var pairs_any: bool = false
 	## 镜阵每对额外加成（镀银）。
 	var mirror_extra: float = 0.0
-	## 卡死时的出口（落叶）是否可用；原型模式关闭。不影响计分。
+	## 卡死时的出口（疏枝）是否可用；原型模式关闭。不影响计分。
 	var relief: bool = true
 	## 为真时记录每一步算式（界面解释用；平衡模拟保持关闭）。
 	var explain: bool = false

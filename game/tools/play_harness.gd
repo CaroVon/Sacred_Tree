@@ -163,7 +163,7 @@ func options() -> Array:
 				out.append({"text": "花 %d 养分重抽手牌" % Rules.REDRAW_COST, "do": "redraw"})
 			if s.can_shed():
 				for i in s.hand.size():
-					out.append({"text": "落叶（每季限 1 次）：弃掉%s，+%d 养分，本回合多 1 次修剪" % [Cards.get_def(s.hand[i]).display_name, Rules.SHED_SAP], "do": "shed", "i": i})
+					out.append({"text": "疏枝（每季限 1 次）：弃掉%s，+%d 养分，本回合多 1 次修剪" % [Cards.get_def(s.hand[i]).display_name, Rules.SHED_SAP], "do": "shed", "i": i})
 			out.append({"text": "结束回合（脉动，预计 +%d）" % s.preview().total, "do": "end_turn"})
 		RunState.Phase.DISCARD:
 			for i in s.hand.size():

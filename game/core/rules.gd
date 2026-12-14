@@ -31,7 +31,7 @@ const PRUNES := 1
 ## 每回合可移栽次数（把一张牌连同子枝挪到另一个芽点）。
 const TRANSPLANTS := 1
 const REDRAW_COST := 2
-## 落叶（手牌全部打不出时弃 1 张）换得的养分；每季限 1 次，另送本回合 1 次修剪。
+## 疏枝（手牌全部打不出时弃 1 张）换得的养分；每季限 1 次，另送本回合 1 次修剪。
 const SHED_SAP := 1
 const SKIP_REWARD_SAP := 3
 const REWARD_CHOICES := 3
@@ -167,7 +167,7 @@ static func help_text() -> String:
 · 选一张手牌（或拖到牌桌），虚线格就是可以接上的位置。每回合最多放 %d 张。
 · 新牌只能接在空芽点上；果、藤这类末端牌没有芽点，接上去这根枝就封死了。
 · 牌桌每年外扩一圈，树心每年多长 %d 个芽点。
-· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点；手牌全部打不出时还可以「落叶」（每季 1 次）：弃 1 张手牌换 %d 养分，并多 1 次修剪。
+· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点；手牌全部打不出时还可以「疏枝」（每季 1 次）：弃 1 张手牌换 %d 养分，并多 1 次修剪。
 【修剪与移栽】
 · 修剪剪掉一张牌和它后面的所有枝（每回合 %d 次），剪下的牌回到手牌，下回合可再打出；手牌超过上限要弃牌。
 · 移栽把一张牌连同后面的枝整体挪到别的芽点（每回合 %d 次），成熟度保留，整段枝算作刚放下。
@@ -179,5 +179,5 @@ static func help_text() -> String:
 · 地块：%s。
 【操作】
 · 牌桌：滚轮或触控板捏合缩放，右键拖动平移，双击右键或 F 复位。
-· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，S 落叶，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.SEED_PORT_PER_YEAR, Rules.SHED_SAP, Rules.PRUNES, Rules.TRANSPLANTS,
+· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，S 疏枝，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.SEED_PORT_PER_YEAR, Rules.SHED_SAP, Rules.PRUNES, Rules.TRANSPLANTS,
 		Rules.TURNS, Rules.CALAMITY_TURNS, Rules.WINTER_WITHER, Rules.HARVEST_SAP_PER_TURN, Rules.OVERKILL_SAP, Land.legend()]
