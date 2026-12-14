@@ -75,6 +75,7 @@ func _go() -> void:
 	_expect(run.turn == 1, "说明步骤里不应能结束回合")
 	var guard := 0
 	var beat_no := 0
+	var titles := {}
 	while run.phase == RunState.Phase.PLAY and guard < 120:
 		guard += 1
 		await _wait(8)
@@ -88,6 +89,7 @@ func _go() -> void:
 		_check_beat(sc, tut, beat_no)
 		await _shot("beat_%02d" % beat_no)
 		var st := tut.current()
+		titles[st.title] = true
 		if tut.needs_continue():
 			if tut.is_free():
 				sc._tut_continue()
@@ -133,6 +135,26 @@ func _go() -> void:
 					break
 		else:
 			sc._end_turn()
+	await _wait(6)
+	_expect(titles.has("树长满了"), "没有走到「树长满了」这一拍")
+	# 春季结束：分页规则小结（气泡卡），每页不超过 3 条，名词都有悬停词条
+	var pages := 0
+	var g3 := 0
+	while tut.in_summary() and g3 < 10:
+		g3 += 1
+		await _wait(8)
+		beat_no += 1
+		_check_beat(sc, tut, beat_no)
+		await _shot("beat_%02d" % beat_no)
+		var bt: Dictionary = tut.beat(run, {})
+		_expect(bt.why.split("\n").size() <= 3, "小结「%s」超过 3 条" % bt.action)
+		for w in Tutorial.new().take_new_terms([bt.action, bt.why]):
+			_expect(Glossary.SHORT.has(w), "小结里的名词「%s」没有词条" % w)
+		_expect(sc.coach.has_continue(), "小结第 %d 页应显示「继续」按钮" % (pages + 1))
+		print("summary %d  %s" % [pages + 1, bt.action])
+		pages += 1
+		sc.tut_next.pressed.emit()
+	_expect(pages == Tutorial.summary_pages().size(), "规则小结应有 %d 页，实际 %d" % [Tutorial.summary_pages().size(), pages])
 	await _wait(6)
 	await _shot("beat_end")
 	_expect(run.phase == RunState.Phase.REWARD, "指导结束时应在春季末")
