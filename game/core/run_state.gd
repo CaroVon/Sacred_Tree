@@ -435,7 +435,7 @@ static func _advice_better(a: Dictionary, b: Dictionary) -> bool:
 
 ## 剪掉 set 实得的养分（基础 + 堆肥桶 + 剪下时按流出折算的部分）；pr 为剪之前的脉动预览。
 func _prune_sap(set: Dictionary, pr: Pulse.Result) -> int:
-	var gain := Growth.prune_gain(tree, set, compost_extra())
+	var gain := Growth.prune_gain(tree, set, _prune_compost_extra())
 	for x in set:
 		gain += mini(int(floor(int(pr.out.get(x, 0)) * tree.at(x).def().prune_out_sap)), Rules.PRUNE_OUT_SAP_CAP)
 	return gain

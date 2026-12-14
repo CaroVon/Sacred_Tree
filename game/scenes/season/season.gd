@@ -795,6 +795,8 @@ func _refresh_hint() -> void:
 # ---------- 输入 ----------
 
 func _select(i: int) -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if run.phase == RunState.Phase.DISCARD:
 		if run.discard_card(i):
 			Game.sfx(&"click", 0.8)
@@ -825,6 +827,8 @@ func _on_card_dropped(i: int, c: Vector2i) -> void:
 
 
 func _on_cell_clicked(c: Vector2i) -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if board.is_animating():
 		return
 	if transplant_mode:
@@ -1174,6 +1178,8 @@ func _on_hover_cleared() -> void:
 
 
 func _toggle_shed() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if tut != null or board.is_animating():
 		return
 	if not shed_mode and not run.can_shed():
@@ -1200,6 +1206,8 @@ func _shed(i: int) -> void:
 
 
 func _toggle_prune() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if not run.can_prune() and not prune_mode:
 		return
 	if tut and not tut.can_prune_mode() and not prune_mode:
@@ -1212,6 +1220,8 @@ func _toggle_prune() -> void:
 
 
 func _toggle_transplant() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if transplant_mode:
 		_cancel_transplant()
 	elif run.can_transplant() and (tut == null or tut.is_free()):
@@ -1229,6 +1239,8 @@ func _cancel_transplant() -> void:
 
 
 func _harvest() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if board.is_animating() or tut != null or not run.can_harvest():
 		return
 	sel = -1
@@ -1242,6 +1254,8 @@ func _harvest() -> void:
 
 
 func _redraw() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if tut and not tut.is_free():
 		return
 	if run.redraw():

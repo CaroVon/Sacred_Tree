@@ -12,3 +12,4 @@ dist/
 docs/cycles/_adhoc/
 docs/cycles/_selftest/
 docs/cycles/*/playtest*/*.json
+.claude/worktrees/

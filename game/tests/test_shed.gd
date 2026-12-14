@@ -85,6 +85,9 @@ func test_shed_prune_does_not_stack_with_compost() -> void:
 	var set := Growth.subtree(s.tree, k)
 	var plain := Growth.prune_gain(s.tree, set, 0)
 	check_eq(int(s.preview_prune(k).gain), plain, "preview: no compost on the shed prune")
+	for a: Dictionary in s.prune_advice():
+		if a.k == k:
+			check_eq(int(a.gain), plain, "prune_advice: no compost on the shed prune")
 	var sap0 := s.sap
 	check_eq(s.prune(k), plain, "shed prune ignores compost")
 	check_eq(s.sap, sap0 + plain)
