@@ -26,10 +26,6 @@ var stats_box: PrintBox
 var hud: Control
 var left_col: VBoxContainer
 var hint_box: PanelContainer
-## 提示条的两档样式：普通档与警告档（强调色底、字号 +2），见 _set_hint / _hint_style。
-var _hint_sb: StyleBoxFlat
-var _hint_sb_warn: StyleBoxFlat
-var _hint_warn: bool = false
 var deck_pile: PileView
 var discard_pile: PileView
 var log_panel: PrintBox
@@ -297,32 +293,16 @@ func _build() -> void:
 	relic_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(relic_bar)
 	hint_box = PanelContainer.new()
-	var hsb := StyleBoxFlat.new()
-	hsb.bg_color = Color(Palette.SHEET, 0.92)
-	hsb.border_color = Color(Palette.OCHRE, 0.8)
-	hsb.border_width_top = 1
-	hsb.border_width_bottom = 1
-	hsb.content_margin_left = 18
-	hsb.content_margin_right = 18
-	hsb.content_margin_top = 5
-	hsb.content_margin_bottom = 5
-	hint_box.add_theme_stylebox_override("panel", hsb)
-	_hint_sb = hsb
-	_hint_sb_warn = hsb.duplicate()
-	_hint_sb_warn.bg_color = Color(Palette.TERRA.darkened(0.1), 0.95)
-	_hint_sb_warn.border_color = Palette.OCHRE.lightened(0.2)
-	_hint_sb_warn.border_width_top = 2
-	_hint_sb_warn.border_width_bottom = 2
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(hint_box)
 	hint = Label.new()
 	hint.theme_type_variation = &"SoftLabel"
-	hint.add_theme_color_override("font_color", Palette.INK)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(900, 0)
+	hint.custom_minimum_size = Vector2(820, 0)
 	hint_box.add_child(hint)
+	_set_hint_level(HintLevel.NORMAL)
 
 	# ---------- 右上：小按钮 ----------
 	var tr := HBoxContainer.new()
@@ -741,30 +721,42 @@ func _refresh_hand() -> void:
 	b_end.urge = run.phase == RunState.Phase.PLAY and (run.plays <= 0 or hand_view.cards().all(func(c): return c.disabled))
 
 
-## 设置提示条文字；warn = true 时用警告档（强调色底、字号 +2）。
-## 其他需要醒目警告的提示（没有空芽点、冬季枯萎等）也走这里，不要另写一套样式。
-func _set_hint(text: String, warn: bool = false) -> void:
+## 提示丝带的两档：普通说明 / 关键警告（卡死、季末枯萎、放下后封死芽点这类会直接输分的情况）。
+enum HintLevel { NORMAL, WARN }
+var hint_level: int = -1
+
+
+## 设置提示丝带的文字和档位。警告档用赭红底、奶白粗字、字号 +2，一眼能和普通说明区分。
+func _set_hint(text: String, level: int = HintLevel.NORMAL) -> void:
 	hint.text = text
-	_hint_style(warn)
+	_set_hint_level(level)
 
 
-## 切换提示条的普通档 / 警告档。
-func _hint_style(warn: bool) -> void:
-	if warn == _hint_warn:
+func _set_hint_level(level: int) -> void:
+	if level == hint_level:
 		return
-	_hint_warn = warn
-	hint_box.add_theme_stylebox_override("panel", _hint_sb_warn if warn else _hint_sb)
-	hint.remove_theme_font_size_override("font_size")
-	hint.remove_theme_color_override("font_color")
+	hint_level = level
+	var warn := level == HintLevel.WARN
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(Palette.TERRA.darkened(0.12), 0.96) if warn else Color(Palette.SHEET, 0.96)
+	sb.border_color = Palette.GOLD if warn else Color(Palette.OCHRE, 0.9)
+	sb.border_width_top = 2 if warn else 1
+	sb.border_width_bottom = 2 if warn else 1
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 7 if warn else 6
+	sb.content_margin_bottom = 7 if warn else 6
 	if warn:
-		hint.add_theme_font_size_override("font_size", hint.get_theme_font_size(&"font_size") + 2)
-		hint.add_theme_color_override("font_color", Palette.CREAM)
-	else:
-		hint.add_theme_color_override("font_color", Palette.INK)
+		sb.shadow_color = Color(Palette.INK, 0.35)
+		sb.shadow_size = 6
+	hint_box.add_theme_stylebox_override("panel", sb)
+	hint.add_theme_color_override("font_color", Palette.CREAM if warn else Palette.INK)
+	hint.add_theme_font_override("font", Palette.body() if warn else Palette.caption())
+	hint.add_theme_font_size_override("font_size", 22 if warn else 19)
 
 
 func _refresh_hint() -> void:
-	_hint_style(false)
+	_set_hint_level(HintLevel.NORMAL)
 	if run.phase == RunState.Phase.DISCARD:
 		hint.text = "手牌超过上限 %d：点手牌弃掉，还需弃 %d 张。" % [run.hand_limit(), run.overflow()]
 	elif transplant_mode and transplant_from == BoardView.NO_CELL:
@@ -788,10 +780,11 @@ func _refresh_hint() -> void:
 			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点。" % redraw
 		if run.can_shed():
 			hint.text += "也可以「落叶」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
+		_set_hint_level(HintLevel.WARN)
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
-		hint.text = "冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size()
+		_set_hint("冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size(), HintLevel.WARN)
 	elif tut and _tut_action != "":
 		hint.text = "新手指导：" + _tut_action
 	else:
@@ -837,7 +830,7 @@ func _on_cell_clicked(c: Vector2i) -> void:
 		if transplant_from == BoardView.NO_CELL:
 			if c != TreeModel.SEED_KEY and run.tree.has(c):
 				if run.transplant_targets(c).is_empty():
-					hint.text = "%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c))
+					_set_hint("%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c)))
 					return
 				transplant_from = c
 				Game.sfx(&"click", 1.1)
@@ -917,12 +910,12 @@ func _resonance_up(f: StringName, tier: int) -> void:
 
 
 func _on_cell_hovered(c: Vector2i) -> void:
+	_set_hint_level(HintLevel.NORMAL)
 	var now := run.preview().total
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
 	board.ghost_alert = false
-	_hint_style(false)
 	board.set_trace(BoardView.NO_CELL)
 	board.set_chain("")
 	if transplant_mode:
@@ -957,7 +950,7 @@ func _on_cell_hovered(c: Vector2i) -> void:
 		_refresh_hint()
 		var lt := run.tree.land_at(c)
 		if lt != Land.Type.PLAIN:
-			hint.text = "%s：%s" % [Land.name_of(lt), Land.desc_of(lt)]
+			_set_hint("%s：%s" % [Land.name_of(lt), Land.desc_of(lt)])
 	board.queue_redraw()
 
 
@@ -1054,7 +1047,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或落叶。%s" % [buds, text]
 	else:
 		text += "%s%s。" % ["" if parts.is_empty() else "；", buds]
-	_set_hint(text, seal)
+	_set_hint(text, HintLevel.WARN if seal else HintLevel.NORMAL)
 
 
 ## 修剪决策预览（教程里只保留允许剪的格子）；第一条是推荐格。局面不变时用缓存。

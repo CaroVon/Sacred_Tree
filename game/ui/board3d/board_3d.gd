@@ -1742,7 +1742,7 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		if not def.family.is_empty():
 			col = Palette.family_color(def.families()[0])
 		lines.append([def.tag_line(), int(13 * sk), col.darkened(0.2), body])
-		lines.append([Pulse.effect_text(def, n) + "　" + def.desc, int(13 * sk), Palette.SOFT, body])
+		lines.append([Pulse.effect_text(def, n) + "　" + def.desc, int(13 * sk), Palette.SOFT, body, true])
 		if pulse:
 			if pulse.tips.has(n.key) and pulse.contrib.has(n.key):
 				lines.append(["末梢收获 %s" % Pulse.big(pulse.contrib[n.key]), int(15 * sk), Palette.TERRA, body])
@@ -1750,12 +1750,20 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 				lines.append(["流出 %d" % pulse.out.get(n.key, 0), int(15 * sk), Palette.INK, body])
 		if not n.marks.is_empty():
 			lines.append(["年轮：" + "、".join(n.marks.map(func(m): return Rules.mark_name(m))), int(13 * sk), Palette.GOLD.darkened(0.2), body])
+	# 长说明折行，卡片不再横跨半个牌桌，才放得进光标格旁边
+	var wrap_w := 300.0 * sk
 	var w := 0.0
 	var h := 14.0
 	for l in lines:
 		var f: Font = l[3]
-		w = maxf(w, f.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1]).x)
-		h += l[1] + 6.0
+		if l.size() > 4:
+			var ms := f.get_multiline_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, wrap_w, l[1])
+			l.append(ms.y)
+			w = maxf(w, ms.x)
+			h += ms.y + 6.0
+		else:
+			w = maxf(w, f.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1]).x)
+			h += l[1] + 6.0
 	w += 26.0
 	# 左侧一幅清晰的牌面插画（2D 原图，不依赖 3D 采样）
 	var art: Texture2D = null if n.is_seed() else CardArt.texture(n.def().art_id())
@@ -1764,10 +1772,7 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		h = maxf(h, 150.0 * sk)
 		art_w = (h - 16.0) * 0.72
 		w += art_w + 10.0
-	var anchor := _proj(_wpos(n.key, standee_height(n) + 0.2))
-	var rect := Rect2(anchor + Vector2(-w * 0.5, -h - 18.0), Vector2(w, h))
-	rect.position.x = clampf(rect.position.x, 8.0, size.x - w - 8.0)
-	rect.position.y = maxf(8.0, rect.position.y)
+	var rect := _node_card_rect(n, Vector2(w, h))
 	draw_rect(Rect2(rect.position + Vector2(4, 5), rect.size), Color(Palette.INK, 0.35))
 	draw_rect(rect, Color(Palette.SHEET, 0.97))
 	draw_rect(rect, Palette.INK, false, 1.5)
@@ -1780,9 +1785,44 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		tx += art_w + 6.0
 	var y := rect.position.y + 8.0
 	for l in lines:
+		if l.size() > 4:
+			draw_multiline_string(l[3], Vector2(tx, y + l[3].get_ascent(l[1])), l[0], HORIZONTAL_ALIGNMENT_LEFT, wrap_w, l[1], -1, l[2])
+			y += l[5] + 6.0
+			continue
 		y += l[1]
 		draw_string(l[3], Vector2(tx, y), l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1], l[2])
 		y += 6.0
+
+
+## 信息卡放在哪：先放在光标格背离树心的一侧（不挡住树的中部），放不下就换对侧、上方、下方；
+## 任何情况下都不盖住光标所在的格子和它的立牌。
+func _node_card_rect(n: TreeNode, sz: Vector2) -> Rect2:
+	var cell := Rect2(_proj(_wpos(n.key, standee_height(n) + 0.2)), Vector2.ZERO)
+	for p in _proj_hex(n.key, 1.0, 0.0):
+		cell = cell.expand(p)
+	cell = cell.grow(6.0)
+	var mid := cell.get_center()
+	var gap := 14.0
+	var right := Vector2(cell.end.x + gap, mid.y - sz.y * 0.5)
+	var left := Vector2(cell.position.x - gap - sz.x, mid.y - sz.y * 0.5)
+	var above := Vector2(mid.x - sz.x * 0.5, cell.position.y - gap - sz.y)
+	var below := Vector2(mid.x - sz.x * 0.5, cell.end.y + gap)
+	var away_right := mid.x >= _proj(_wpos(TreeModel.SEED_KEY, 0.0)).x
+	var order := [right, left, above, below] if away_right else [left, right, above, below]
+	var screen := Rect2(Vector2(8, 8), size - sz - Vector2(16, 16))
+	var safe := Rect2(Vector2(margins.x, 8), Vector2(size.x - margins.x - margins.z, size.y - 16))
+	var fallback := Rect2()
+	for pos in order:
+		var r := Rect2(pos.clamp(screen.position, screen.end), sz)
+		if r.intersects(cell):
+			continue
+		if safe.encloses(r):
+			return r
+		if fallback.size == Vector2.ZERO:
+			fallback = r
+	if fallback.size != Vector2.ZERO:
+		return fallback
+	return Rect2(above.clamp(screen.position, screen.end), sz)
 
 
 func _draw_trace3d(t: TreeModel, pulse: Pulse.Result, s: float, k: float, trace_reached: float) -> void:

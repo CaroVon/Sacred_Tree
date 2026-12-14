@@ -27,7 +27,7 @@ const OFFER_H := 255.0
 var tabs: TabBar
 var _tab_nodes: Array = []
 ## 集市卖的牌下方写效果说明的高度。
-const OFFER_DESC_H := 128.0
+const OFFER_DESC_H := 176.0
 
 var deck_pile: PileView
 var fly_layer: Control
@@ -95,8 +95,10 @@ func _ready() -> void:
 	hint.theme_type_variation = &"SoftLabel"
 	hint.add_theme_color_override("font_color", Palette.INK)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(820, 0)
+	hint.add_theme_font_size_override("font_size", 18)
 	hb.add_child(hint)
+	_fit_hint_width.call_deferred()
+	resized.connect(_fit_hint_width)
 
 	# 左下：牌库（买下的牌飞进来）
 	deck_pile = PileView.new()
@@ -229,6 +231,16 @@ func _ready() -> void:
 	fly_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(fly_layer)
 	_refresh()
+
+
+## 提示丝带的宽度限制在右侧摊位面板的左边，不会伸到面板下面被挡住。
+func _fit_hint_width() -> void:
+	if hint == null:
+		return
+	var panel_left := size.x - PANEL_W - 30.0
+	var w := clampf(panel_left - 36.0 - 32.0 - 24.0, 360.0, 820.0)
+	hint.custom_minimum_size = Vector2(w, 0)
+	hint.size.x = w
 
 
 func _apply_tab() -> void:
