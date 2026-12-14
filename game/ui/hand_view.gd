@@ -7,6 +7,9 @@ extends Control
 ##   出牌 —— 飞向牌桌上的目标格并缩小淡出（由 mark_played 指定终点）；
 ##   弃牌 —— 翻回牌背，扫进弃牌堆。
 ## 悬停的牌抬起放大，左右邻牌让开。所有动画服从 Game.reduce_motion。
+##
+## 拖牌瞄准：从被拖的牌长出一条贝塞尔枝条指向光标下的格子（可放 = 绿，不可放 = 灰）；
+## 枝条会生长、轻摆、有养分光点流过；减少动效时只画静态的线。
 
 signal card_pressed(index: int)
 signal card_drag_started(index: int)
@@ -37,6 +40,14 @@ var deck_point: Vector2 = Vector2(80, 900)
 var discard_point: Vector2 = Vector2(1840, 900)
 ## 下一批新抽的牌额外推迟多久出发（结束回合时等脉动播完）。
 var draw_delay: float = 0.0
+## 拖牌瞄准用的牌桌（由场景设置；为空时不画枝条）。
+var aim_board: BoardView
+
+## 瞄准枝条的颜色：可放 / 不可放。
+const AIM_OK := Color("#8DB255")
+const AIM_NO := Color("#9A958A")
+const AIM_GROW := 0.2
+const AIM_SEGS := 22
 
 ## 当前在手里的牌（按手牌顺序）。
 var _slots: Array[Slot] = []
@@ -46,6 +57,13 @@ var _hover: int = -1
 ## 收起程度 0..1（1 = 完全收起）。
 var _tuck: float = 0.0
 var _empty_label: Label
+## 瞄准枝条：画在最上层的子控件；正在拖的手牌下标；枝条生长进度与计时。
+var _aim: Control
+var _drag_index: int = -1
+var _aim_grow: float = 0.0
+var _aim_clock: float = 0.0
+## 拖牌时最近一次鼠标位置（视口坐标，取自输入事件，跟拖拽预览用同一套坐标）。
+var _aim_mouse: Vector2 = Vector2.ZERO
 
 
 class Slot:
@@ -87,6 +105,12 @@ func _ready() -> void:
 	_empty_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_empty_label.visible = false
 	add_child(_empty_label)
+	_aim = Control.new()
+	_aim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_aim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_aim.z_index = 20
+	_aim.draw.connect(_draw_aim)
+	add_child(_aim)
 
 
 ## 当前在手里的所有 CardView（按顺序）。
@@ -200,7 +224,11 @@ func _make_card(id: StringName) -> CardView:
 	cv.size = Vector2(CARD_W, CARD_H)
 	cv.pivot_offset = Vector2(CARD_W * 0.5, CARD_H)
 	cv.pressed.connect(func(): card_pressed.emit(cv.index))
-	cv.drag_started.connect(func(i: int): card_drag_started.emit(i))
+	cv.drag_started.connect(func(i: int):
+		_drag_index = i
+		_aim_mouse = get_global_mouse_position()
+		_aim_grow = 1.0 if Game.reduce_motion else 0.0
+		card_drag_started.emit(i))
 	cv.mouse_entered.connect(func(): _hover = cv.index)
 	cv.mouse_exited.connect(func():
 		if _hover == cv.index:
@@ -335,6 +363,125 @@ func _process(dt: float) -> void:
 			_leaving.remove_at(j)
 	if _empty_label and _empty_label.visible:
 		_empty_label.position = Vector2((size.x - _empty_label.size.x) * 0.5, size.y - 90.0)
+	# 瞄准枝条：只在拖牌时每帧重画
+	if _drag_index >= 0:
+		if not dragging or _drag_index >= _slots.size():
+			_drag_index = -1
+		else:
+			_aim_clock += dt
+			_aim_grow = 1.0 if Game.reduce_motion else minf(1.0, _aim_grow + dt / AIM_GROW)
+		if _aim:
+			_aim.queue_redraw()
+
+
+func _input(e: InputEvent) -> void:
+	if _drag_index >= 0 and e is InputEventMouseMotion:
+		_aim_mouse = e.position
+
+
+## 瞄准的目标：[终点（本控件坐标）, 是否可放, 是否落在格子上]。
+func _aim_target() -> Array:
+	var gm := _aim_mouse
+	var m := gm - global_position
+	if aim_board == null or not is_instance_valid(aim_board) or not aim_board.is_visible_in_tree():
+		return [m, false, false]
+	if not aim_board.get_global_rect().has_point(gm):
+		return [m, false, false]
+	var c := aim_board.cell_at(gm - aim_board.global_position)
+	if c == BoardView.NO_CELL:
+		return [m, false, false]
+	var ok := aim_board.targets.has(c) and not aim_board.is_animating() \
+		and not (aim_board.tree != null and aim_board.tree.has(c))
+	var end := aim_board.global_position + aim_board.center_of(c) - global_position
+	return [end, ok, true]
+
+
+func _draw_aim() -> void:
+	if _drag_index < 0 or _drag_index >= _slots.size():
+		return
+	var s := _slots[_drag_index]
+	var a := s.pos - Vector2(0, CARD_H * s.scl * 0.92)
+	var tg := _aim_target()
+	var b: Vector2 = tg[0]
+	var ok: bool = tg[1]
+	var on_cell: bool = tg[2]
+	var dist := a.distance_to(b)
+	if dist < 24.0:
+		return
+	var motion := not Game.reduce_motion
+	var t := _aim_clock
+	# 控制点：往上拱、往外侧偏一点，像一根伸出去的枝；有动效时随时间轻摆
+	var mid := (a + b) * 0.5
+	var nrm := (b - a).orthogonal().normalized()
+	if nrm.y > 0.0:
+		nrm = -nrm
+	var bow := dist * 0.22
+	if motion:
+		bow += sin(t * 3.1) * 7.0
+	var ctrl := mid + nrm * bow + Vector2(0, -dist * 0.08)
+	var grow := Fx.ease_out(_aim_grow)
+	var col := AIM_OK if ok else AIM_NO
+	var bark := Color(Palette.INK, 0.55)
+	# 采样
+	var pts := PackedVector2Array()
+	var n := AIM_SEGS
+	for i in n + 1:
+		pts.append(_bezier(a, ctrl, b, grow * float(i) / n))
+	# 树皮描边 + 枝身：从粗到细
+	for pass_i in 2:
+		for i in n:
+			var u := float(i) / n
+			var w := lerpf(15.0, 5.0, u)
+			if pass_i == 0:
+				_aim.draw_line(pts[i], pts[i + 1], bark, w + 3.0, true)
+			else:
+				_aim.draw_line(pts[i], pts[i + 1], col, w, true)
+				_aim.draw_circle(pts[i + 1], w * 0.5, col)
+	# 两片小叶（交替两侧），有动效时轻摆
+	for li in 2:
+		var u := 0.38 + 0.26 * li
+		if u > grow:
+			continue
+		var idx := int(u * n / maxf(grow, 0.001))
+		idx = clampi(idx, 1, n - 1)
+		var p := pts[idx]
+		var dir := (pts[idx + 1] - pts[idx - 1]).normalized()
+		var side := 1.0 if li == 0 else -1.0
+		var ang := side * 0.9 + (sin(t * 4.0 + li * 1.7) * 0.18 if motion else 0.0)
+		_draw_leaf(p, dir.rotated(ang), 24.0, col.darkened(0.12), bark)
+	# 养分光点沿枝条流向目标（只有可放、且开着动效时）
+	if ok and motion and grow >= 1.0:
+		for di in 3:
+			var u := fmod(t * 0.9 + di / 3.0, 1.0)
+			var p := _bezier(a, ctrl, b, u)
+			_aim.draw_circle(p, 4.0, Color(Palette.CREAM, 0.85 * sin(u * PI)))
+	# 末端：可放 = 绿色芽苞 + 光圈；不可放但在格子上 = 灰圈
+	if grow >= 1.0:
+		if ok:
+			var pr := 13.0 + (sin(t * 5.0) * 2.0 if motion else 0.0)
+			_aim.draw_arc(b, pr, 0.0, TAU, 28, bark, 5.0, true)
+			_aim.draw_arc(b, pr, 0.0, TAU, 28, col.lightened(0.15), 3.0, true)
+			_aim.draw_circle(b, 5.0, col.lightened(0.1))
+		elif on_cell:
+			_aim.draw_arc(b, 11.0, 0.0, TAU, 24, Color(AIM_NO, 0.9), 2.5, true)
+
+
+## 一片小叶：p 为叶柄，dir 为叶尖方向。凸多边形，三角化不会失败。
+func _draw_leaf(p: Vector2, dir: Vector2, length: float, fill: Color, edge: Color) -> void:
+	var nx := dir.orthogonal()
+	var pts := PackedVector2Array([
+		p,
+		p + dir * length * 0.35 + nx * length * 0.32,
+		p + dir * length * 0.75 + nx * length * 0.22,
+		p + dir * length,
+		p + dir * length * 0.75 - nx * length * 0.22,
+		p + dir * length * 0.35 - nx * length * 0.32,
+	])
+	_aim.draw_colored_polygon(pts, fill)
+	var ol := pts.duplicate()
+	ol.append(pts[0])
+	_aim.draw_polyline(ol, edge, 1.5, true)
+	_aim.draw_line(p, p + dir * length * 0.85, edge, 1.0, true)
 
 
 func _apply(s: Slot) -> void:

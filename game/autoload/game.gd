@@ -84,6 +84,14 @@ func _ready() -> void:
 		_amb.append(a)
 	apply_volumes()
 	_add_paper_overlay()
+	# 叶形光标；按钮（含手牌）悬停时换成「指点」那片赭金叶子
+	LeafCursor.install()
+	get_tree().node_added.connect(_on_node_added)
+
+
+func _on_node_added(n: Node) -> void:
+	if n is BaseButton and n.mouse_default_cursor_shape == Control.CURSOR_ARROW:
+		n.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
 ## 三条总线：音乐、环境音、音效，都送进 Master。

@@ -75,6 +75,9 @@ var shake_amp: float = 1.0
 var _flow_depth: int = 0
 
 var _buds: Array = []
+## 修剪后空出的芽点「冒出来」的动画：[{from, cell, t0}]。
+const BUD_POP_DUR := 0.75
+var _pops: Array = []
 var hex_size: float = 34.0
 var origin: Vector2 = Vector2.ZERO
 ## 网格四周留给 HUD 的边距（左、上、右、下）。整屏牌桌时由场景设置。
@@ -260,7 +263,44 @@ func _process(delta_t: float) -> void:
 		_stamp_t += delta_t
 		if _stamp_t > 0.7:
 			_stamp_t = -1.0
+	if not _pops.is_empty():
+		_pops = _pops.filter(func(q): return _clock - float(q.t0) < BUD_POP_DUR)
 	queue_redraw()
+
+
+## 修剪空出芽点：芽点放大冒出、一圈绿光散开。buds：[{from, cell}]。减少动效时不播。
+func pop_buds(buds: Array) -> void:
+	if Game.reduce_motion:
+		return
+	for i in buds.size():
+		_pops.append({"from": buds[i].from, "cell": buds[i].cell, "t0": _clock + 0.08 * i})
+
+
+## 画芽点冒出（各种牌桌的 _draw 最后调用）。
+func _draw_bud_pops(s: float, k: float) -> void:
+	for q in _pops:
+		var e: float = (_clock - float(q.t0)) / BUD_POP_DUR
+		if e < 0.0 or e > 1.0:
+			continue
+		var a := center_of(q.from)
+		var dir := (center_of(q.cell) - a).normalized()
+		var p1 := a + dir * s * 1.18
+		var fade := clampf((1.0 - e) / 0.3, 0.0, 1.0)
+		# 散开的光圈
+		var rr := s * (0.2 + 1.0 * Fx.ease_out(e))
+		draw_arc(p1, rr, 0.0, TAU, 28, Color("#A8C66C", 0.85 * (1.0 - e)), (5.0 - 3.5 * e) * k, true)
+		# 芽：先放大到 1.9 倍再落回原大小
+		var g := Fx.back_out(minf(1.0, e * 3.0)) * (1.0 + 0.9 * (1.0 - Fx.ease_out(e)))
+		var col := Color("#8DB255", fade)
+		var p0 := a + dir * s * 0.78
+		draw_line(p0, p0.lerp(p1, minf(1.0, e * 3.0)), col, 3.0 * k, true)
+		if g < 0.05:
+			continue
+		var tip := p1 + dir * 10.0 * k * g
+		var side := dir.orthogonal() * 6.5 * k * g
+		draw_colored_polygon(PackedVector2Array([tip, p1 + side, p1 - side]), col)
+		draw_circle(p1, 6.0 * k * g, col)
+		draw_circle(p1, 2.2 * k * g, Color(Palette.CREAM, 0.9 * fade))
 
 
 func _layout() -> void:
@@ -293,6 +333,9 @@ func _set_hover(c: Vector2i) -> void:
 	if c == hover:
 		return
 	hover = c
+	# 叶形光标的悬停态：可放的格子 / 修剪时的牌 / 集市里可选的牌
+	var clickable := c != NO_CELL and (targets.has(c) or node_pick.has(c) or (prune_mode and tree != null and tree.has(c)))
+	mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if clickable else Control.CURSOR_ARROW
 	if c == NO_CELL:
 		hover_cleared.emit()
 	else:
@@ -468,6 +511,10 @@ func _draw() -> void:
 	# ---------- 落牌墨迹 ----------
 	if _stamp_t >= 0.0:
 		_draw_stamp(s, k)
+
+	# ---------- 修剪空出的芽点冒出 ----------
+	if not _pops.is_empty():
+		_draw_bud_pops(s, k)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
