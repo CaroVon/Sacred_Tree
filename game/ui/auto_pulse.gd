@@ -36,6 +36,8 @@ static func exits(run: RunState) -> Array[String]:
 		out.append("移栽换个方向")
 	if run.can_redraw():
 		out.append("花 %d 养分重抽" % Rules.REDRAW_COST)
+	if run.can_shed():
+		out.append("落叶（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪" % Rules.SHED_SAP)
 	return out
 
 
