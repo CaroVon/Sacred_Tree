@@ -1662,6 +1662,10 @@ func _draw() -> void:
 	if anim_t < 0.0 and hover != NO_CELL and t.has(hover) and not prune_mode and gt == &"":
 		_draw_node_card(t.at(hover), pulse, k)
 
+	# ---------- 修剪空出的芽点冒出 ----------
+	if not _pops.is_empty():
+		_draw_bud_pops(s, k)
+
 
 
 ## 图解视图：每格一块六边形牌片（插画 + 类别色内框 + 牌名 + 效果 + 流出/收获），铺在台面上。

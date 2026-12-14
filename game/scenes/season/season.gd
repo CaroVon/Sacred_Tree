@@ -430,6 +430,7 @@ func _build() -> void:
 	hand_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hand_view.card_pressed.connect(_select)
 	hand_view.card_drag_started.connect(_on_drag_started)
+	hand_view.aim_board = board
 	add_child(hand_view)
 	resized.connect(_place_piles)
 	_place_piles.call_deferred()
@@ -595,7 +596,7 @@ func _refresh() -> void:
 	lbl_score.text = "%s / %s" % [Pulse.big(shown), Pulse.big(run.target() if _score_shown < 0 else _score_target)]
 	bar.max_value = run.target() if _score_shown < 0 else _score_target
 	bar.value = mini(shown, int(bar.max_value))
-	_set_num(lbl_pulse, res.total)
+	_pulse_num(res.total)
 	if run.is_calamity():
 		var cd := Cards.calamity(run.calamity)
 		lbl_trait.text = "天灾：%s——%s" % [cd.display_name, cd.desc]
@@ -849,11 +850,13 @@ func _on_cell_clicked(c: Vector2i) -> void:
 	if prune_mode:
 		if tut and not tut.prune_allowed(run, c):
 			return
+		var buds0 := _open_bud_cells()
 		var gain := run.prune(c)
 		if gain >= 0:
 			Game.sfx(&"prune")
 			# 剪掉的枝头飘落叶子
 			Fx.falling_leaves(board, board.center_of(c))
+			_bud_gain_fx(c, buds0)
 			prune_mode = false
 			flash = {}
 			_after_action()
@@ -1095,6 +1098,61 @@ static func _advice_tag(a: Dictionary) -> String:
 
 func _nm(n: TreeNode) -> String:
 	return "树心" if n.is_seed() else n.def().display_name
+
+
+## 下次脉动预计：变大时数字跳一下；一下翻倍（或更多）时跳得更大、闪一下金色。
+func _pulse_num(value: int) -> void:
+	var old: int = lbl_pulse.get_meta(&"num", -1)
+	_set_num(lbl_pulse, value)
+	if old <= 0 or value <= old or Game.reduce_motion:
+		return
+	if value >= old * 2:
+		_punch(lbl_pulse, 1.5)
+		lbl_pulse.modulate = Color(1.35, 1.15, 0.7)
+		var tw := lbl_pulse.create_tween()
+		tw.tween_property(lbl_pulse, "modulate", Color.WHITE, 0.5).set_delay(0.1)
+	else:
+		_punch(lbl_pulse, 1.1)
+
+
+## 牌桌上所有空着的芽点：格子 -> 指向它的那张牌。
+func _open_bud_cells() -> Dictionary:
+	var out := {}
+	for bd in Growth.bud_report(run.tree, run.ctx()):
+		if bd.status == &"open" and not out.has(bd.cell):
+			out[bd.cell] = bd.from
+	return out
+
+
+## 修剪空出芽点的正反馈：新空出的芽点放大冒出，剪口飘出「+N 芽」（短暂出现）。
+func _bud_gain_fx(c: Vector2i, before: Dictionary) -> void:
+	var now := _open_bud_cells()
+	var fresh := []
+	for cell in now:
+		if not before.has(cell):
+			fresh.append({"from": now[cell], "cell": cell})
+	if fresh.is_empty():
+		return
+	board.pop_buds(fresh)
+	var at := board.global_position + board.center_of(c) + Vector2(0, -board.hex_size * 1.2)
+	var txt := "+%d 芽" % fresh.size()
+	if not Game.reduce_motion:
+		_float_label(txt, at, Color("#B7D47A"), 26, 44.0, 1.0)
+		return
+	# 减少动效：不弹不飘，静止显示一下就消失
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", Color("#B7D47A"))
+	l.add_theme_color_override("font_outline_color", Color(Palette.INK, 0.9))
+	l.add_theme_constant_override("outline_size", 8)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fly_layer.add_child(l)
+	l.reset_size()
+	l.position = at - l.size * 0.5
+	var tw := l.create_tween()
+	tw.tween_interval(1.0)
+	tw.tween_callback(l.queue_free)
 
 
 ## 数字变化时滚动过去，静止时不动。
