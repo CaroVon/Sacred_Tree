@@ -78,6 +78,9 @@ var history: Array = []
 var best_pulse: Dictionary = {}
 var best_tip: Dictionary = {}
 var stuck_turns: int = 0
+## 落叶（卡死时的出口）：本季是否已用过；本回合是否还留着落叶给的那次修剪（它没有堆肥桶加成）。
+var shed_used: bool = false
+var shed_prune: bool = false
 ## 本局累计无牌可打的回合数（复盘用）与上一季的超额档位（界面显示）。
 var stuck_total: int = 0
 var last_overkill: int = 0
@@ -250,6 +253,36 @@ func can_prune() -> bool:
 	return phase == Phase.PLAY and prunes > 0 and tree.size() > 1
 
 
+## 落叶：手牌全部打不出时，可弃 1 张手牌换 1 养分，并获得本回合 1 次免费修剪；每季限 1 次。
+## c 为计分规则（默认当前规则）；原型规则（Pulse.Context.prototype）下不生效。
+func can_shed(c: Pulse.Context = null) -> bool:
+	if c == null:
+		c = ctx()
+	return c.relief and not shed_used and hand_stuck()
+
+
+## 落叶：弃掉第 i 张手牌（进弃牌堆），+Rules.SHED_SAP 养分，本回合修剪次数 +1。
+func shed(i: int) -> bool:
+	if i < 0 or i >= hand.size() or not can_shed():
+		return false
+	var t := _remove_hand(i)
+	discard.append(t)
+	sap += Rules.SHED_SAP
+	prunes += 1
+	shed_used = true
+	shed_prune = true
+	add_log("落叶：弃掉%s，得 %d 养分，本回合多 1 次修剪" % [Cards.get_def(t).display_name, Rules.SHED_SAP])
+	changed.emit()
+	return true
+
+
+## 这次修剪是否用的是落叶给的那次（按最后一次算）：它没有堆肥桶加成，落叶不和堆肥桶叠加。
+func _prune_compost_extra() -> int:
+	if shed_prune and prunes <= 1:
+		return 0
+	return compost_extra()
+
+
 func can_redraw() -> bool:
 	return phase == Phase.PLAY and sap >= Rules.REDRAW_COST and hand_fresh.has(false)
 
@@ -302,7 +335,7 @@ func preview_prune(k: Vector2i) -> Dictionary:
 	Growth.remove_set(t, set)
 	var c := ctx()
 	c.tip_bonus += Growth.prune_tip_bonus(tree, set)
-	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, compost_extra()), "total": Pulse.resolve(t, c).total}
+	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, _prune_compost_extra()), "total": Pulse.resolve(t, c).total}
 
 
 # ---------- 回合内行动 ----------
@@ -375,7 +408,9 @@ func prune(k: Vector2i) -> int:
 	if not can_prune() or k == TreeModel.SEED_KEY or not tree.has(k):
 		return -1
 	var set := Growth.subtree(tree, k)
-	var gain := Growth.prune_gain(tree, set, compost_extra())
+	var gain := Growth.prune_gain(tree, set, _prune_compost_extra())
+	if shed_prune and prunes <= 1:
+		shed_prune = false
 	next_tip_bonus += Growth.prune_tip_bonus(tree, set)
 	var pr := preview()
 	var release_x := 0.0
@@ -514,6 +549,7 @@ func _reset_turn() -> void:
 	plays = plays_this_turn()
 	prunes = prunes_per_turn()
 	transplants = Rules.TRANSPLANTS + (1 if has_relic(&"cart") else 0)
+	shed_prune = false
 
 
 # ---------- 冬季与天灾 ----------
@@ -1128,6 +1164,7 @@ func _start_season() -> void:
 	calamity_removed = 0
 	calamity_hand_bonus = 0
 	stuck_turns = 0
+	shed_used = false
 	if has_relic(&"tongs"):
 		heat += 5
 	phase = Phase.PLAY
@@ -1468,7 +1505,8 @@ func to_dict() -> Dictionary:
 		"market_discount": market_discount, "bonus_transplants": bonus_transplants,
 		"calamity_removed": calamity_removed, "calamity_hand_bonus": calamity_hand_bonus,
 		"history": history.duplicate(true), "best_pulse": best_pulse.duplicate(), "best_tip": best_tip.duplicate(),
-		"stuck_turns": stuck_turns, "stuck_total": stuck_total, "loss_reason": loss_reason,
+		"stuck_turns": stuck_turns, "stuck_total": stuck_total,
+		"shed_used": shed_used, "shed_prune": shed_prune, "loss_reason": loss_reason,
 		"log": log_lines.duplicate(),
 	}
 
@@ -1510,6 +1548,8 @@ static func from_dict(d: Dictionary) -> RunState:
 	s.best_tip = _int_dict(d.get("best_tip", {}))
 	s.stuck_turns = int(d.get("stuck_turns", 0))
 	s.stuck_total = int(d.get("stuck_total", 0))
+	s.shed_used = bool(d.get("shed_used", false))
+	s.shed_prune = bool(d.get("shed_prune", false))
 	s.loss_reason = String(d.get("loss_reason", ""))
 	s.seen_calamities = _ids(d.seen_calamities)
 	s.market_cards = _ids(d.market_cards)
