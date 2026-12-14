@@ -58,6 +58,17 @@ var b_redraw: Button
 var b_shed: Button
 var b_harvest: Button
 var b_transplant: Button
+## 连续脉动到季末：印章旁的按钮与说明（见 AutoPulse）。
+var b_auto: Button
+var lbl_auto: Label
+var _auto_running := false
+## 正在由连续脉动调用 _end_turn（其余时候连续脉动期间的结束回合输入一律忽略）。
+var _auto_step := false
+var _auto_cancel := false
+## 还有出口时第一次点击只提示出口；再点一次才开始。
+var _auto_armed := false
+var _auto_key := ""
+var _auto_totals: Array[int] = []
 var log_box: VBoxContainer
 ## 器物栏（顶栏里的一排器物图标）。
 var relic_bar: RelicBar
@@ -391,6 +402,16 @@ func _build() -> void:
 	b_end.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b_end.pressed.connect(_end_turn)
 	right.add_child(b_end)
+	b_auto = _button(right, "连续脉动到季末")
+	b_auto.pressed.connect(_on_auto_pressed)
+	b_auto.visible = false
+	lbl_auto = Label.new()
+	lbl_auto.theme_type_variation = &"SoftLabel"
+	lbl_auto.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_auto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_auto.custom_minimum_size = Vector2(RIGHT_W, 0)
+	lbl_auto.visible = false
+	right.add_child(lbl_auto)
 	b_harvest = _button(right, "提前收获　[G]")
 	b_harvest.pressed.connect(_harvest)
 	b_harvest.tooltip_text = "本季已达标时可以直接结束本季，剩余每回合折算 %d 养分。" % Rules.HARVEST_SAP_PER_TURN
@@ -656,6 +677,7 @@ func _refresh() -> void:
 
 	_refresh_hand()
 	_refresh_hint()
+	_refresh_auto()
 	if tut:
 		_refresh_tutorial()
 
@@ -1179,7 +1201,7 @@ func _redraw() -> void:
 
 
 func _end_turn() -> void:
-	if board.is_animating() or (tut and not tut.can_end_turn()):
+	if board.is_animating() or (tut and not tut.can_end_turn()) or (_auto_running and not _auto_step):
 		return
 	var snap := run.tree.copy()
 	last_sheet = run.explained()
@@ -1199,6 +1221,9 @@ func _end_turn() -> void:
 	prune_mode = false
 	_cancel_transplant()
 	flash = res.contrib.duplicate()
+	if _auto_running:
+		await _auto_pulse_fx(res)
+		return
 	hand_view.draw_delay = board.pulse_duration(snap)
 	if not Game.reduce_motion:
 		_score_shown = before
@@ -1219,6 +1244,107 @@ func _end_turn() -> void:
 			await get_tree().process_frame
 			guard += 1
 		await _score_finale(res, before + res.total, target_before)
+		if not is_inside_tree():
+			return
+	match run.phase:
+		RunState.Phase.LOST:
+			Game.sfx(&"lose")
+		RunState.Phase.REWARD, RunState.Phase.RELIC, RunState.Phase.WON:
+			Game.sfx(&"win")
+	_show_phase_modal()
+
+
+# ---------- 连续脉动到季末 ----------
+
+func _refresh_auto() -> void:
+	if b_auto == null:
+		return
+	if _auto_running:
+		b_auto.visible = true
+		b_auto.disabled = false
+		b_auto.text = "停止连续脉动"
+		b_auto.theme_type_variation = &""
+		return
+	var show := tut == null and AutoPulse.offered(run)
+	b_auto.visible = show
+	if not show:
+		_auto_armed = false
+		lbl_auto.visible = false
+		return
+	# 预计分只在局面变化时重算（在拷贝上模拟到季末）
+	var key := "%d|%d|%d|%d|%d|%s|%s" % [run.year, run.season, run.turn, run.score, run.sap, AutoPulse.tree_sig(run.tree), ",".join(run.hand.map(func(x): return String(x)))]
+	if key != _auto_key:
+		_auto_key = key
+		_auto_totals = AutoPulse.forecast(run)
+		_auto_armed = false
+	b_auto.disabled = false
+	b_auto.text = "连续脉动到季末（预计 %s）" % AutoPulse.forecast_text(_auto_totals)
+	var exits := AutoPulse.exits(run)
+	var notes: Array[String] = []
+	if _auto_armed and not exits.is_empty():
+		notes.append("再点一次就连续脉动；遇到天灾、枯萎、达标或有牌可打时会停下。")
+	elif not exits.is_empty():
+		notes.append("手牌都打不出了，但还可以：" + "、".join(exits) + "。")
+	if _auto_totals.size() > 1 and AutoPulse.same(_auto_totals):
+		notes.append("树没有变化，所以每回合得分相同。")
+	lbl_auto.text = "\n".join(notes)
+	lbl_auto.visible = not notes.is_empty()
+	b_auto.theme_type_variation = &"PrimaryButton" if exits.is_empty() or _auto_armed else &""
+
+
+func _on_auto_pressed() -> void:
+	if _auto_running:
+		_auto_cancel = true
+		return
+	if not AutoPulse.exits(run).is_empty() and not _auto_armed:
+		_auto_armed = true
+		_refresh_auto()
+		return
+	await _auto_pulse()
+
+
+## 逐回合调用现有的 _end_turn（精简动效），遇到 AutoPulse.stop_reason 给出的情况就停。
+func _auto_pulse() -> void:
+	if _auto_running or tut != null or not AutoPulse.offered(run) or board.is_animating():
+		return
+	_auto_running = true
+	_auto_cancel = false
+	_auto_armed = false
+	sel = -1
+	prune_mode = false
+	_cancel_transplant()
+	var why := ""
+	var turn0 := -1
+	while true:
+		turn0 = run.turn
+		var before := AutoPulse.snapshot(run)
+		_auto_step = true
+		await _end_turn()
+		_auto_step = false
+		if not is_inside_tree():
+			return
+		why = AutoPulse.stop_reason(run, before)
+		if why == "" and run.turn == turn0:
+			why = "这一回合没能脉动。"
+		if why != "" or _auto_cancel:
+			break
+	_auto_running = false
+	_auto_key = ""
+	_refresh()
+	if why != AutoPulse.END and run.phase == RunState.Phase.PLAY:
+		hint.text = "连续脉动停下了：" + (why if why != "" else "你按了停止。")
+
+
+## 连续脉动的一拍：牌桌末梢一闪、分数飞字，短暂停顿；减少动效时什么都不播。
+func _auto_pulse_fx(res: Pulse.Result) -> void:
+	_after_action()
+	_build_sheet()
+	if not Game.reduce_motion:
+		board.flash_cells(res.contrib.keys(), Palette.GOLD.lightened(0.2), 0.45)
+		Game.sfx(&"pulse")
+		_float_label("+" + Pulse.big(res.total), _tally_center(), Palette.GOLD.lightened(0.3), 34, 40.0, 0.6)
+		_punch(lbl_score, 1.2)
+		await get_tree().create_timer(0.5).timeout
 		if not is_inside_tree():
 			return
 	match run.phase:
