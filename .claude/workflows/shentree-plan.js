@@ -9,6 +9,11 @@ export const meta = {
   ],
 }
 
+// 角色：读 .claude/agents/<role>.md 作为职责说明（不依赖 agent 类型注册，新会话/旧会话都能用）
+const ROLE_MODEL = { architect: undefined, engineer: undefined, reviewer: undefined, artist: 'sonnet', tester: 'sonnet', playtester: 'sonnet' }
+const asRole = (role, prompt) => `你扮演神树项目的「${role}」角色：先完整读 .claude/agents/${role}.md（frontmatter 之后的正文就是你的职责、规则和输出格式），严格照做。\n\n${prompt}`
+const roleOpts = (role, o) => { const r = { ...o }; if (ROLE_MODEL[role]) r.model = ROLE_MODEL[role]; return r }
+
 // args: { cycle: 'docs/cycles/2026-12-14-1', focus: ['试玩问题', ...], runs?: 5, maxSteps?: 250 }
 const A = args || {}
 const CYCLE = A.cycle
@@ -40,14 +45,12 @@ const TICKETS = {
 
 phase('Scout')
 const [play, test, art] = await parallel([
-  () => agent(
+  () => agent(asRole('playtester', 
     `本轮目录：${CYCLE}。对当前分支做一次基线体验评估：模拟试玩 --runs ${A.runs || 5} --max-steps ${A.maxSteps || 250}，再加截图视觉审阅。` +
-    `写 ${CYCLE}/playtest.md，返回 Top 问题列表。`,
-    { agentType: 'playtester', phase: 'Scout', label: '体验官·基线' }),
-  () => agent(
+    `写 ${CYCLE}/playtest.md，返回 Top 问题列表。`), roleOpts('playtester', { phase: 'Scout', label: '体验官·基线' })),
+  () => agent(asRole('tester', 
     `对当前分支（工作目录就是仓库根）做基线测试：测试、parity、balance_sim 200 局 any，加上 7 个流派各 60 局（wood gear forge star coin mirror seal），random 试玩 3 个种子。` +
-    `把结果写到 ${CYCLE}/baseline.md，返回 JSON。`,
-    { agentType: 'tester', phase: 'Scout', label: '测试·基线' }),
+    `把结果写到 ${CYCLE}/baseline.md，返回 JSON。`), roleOpts('tester', { phase: 'Scout', label: '测试·基线' })),
   () => agent(
     `你是神树的美术盘点员，只读不改。请列出：` +
     `1) game/tools/card_art/generate_family_art.py 里 REDO 列表中的图及原因；` +
@@ -59,14 +62,13 @@ const [play, test, art] = await parallel([
 ])
 
 phase('Design')
-const design = await agent(
+const design = await agent(asRole('architect', 
   `本轮目录：${CYCLE}。本轮重点：${FOCUS}。\n` +
   `输入材料：${CYCLE}/playtest.md、${CYCLE}/baseline.md、${CYCLE}/art_audit.md、docs/cycles/backlog.md（如果有）、docs/playtest/ 下的历史报告。\n` +
   `体验官摘要：${String(play).slice(0, 3000)}\n测试摘要：${JSON.stringify(test).slice(0, 2000)}\n美术摘要：${String(art).slice(0, 2000)}\n\n` +
   `出 6–12 张设计票，覆盖本轮重点的每一项。` +
   `新机制类出 2–3 个候选，都标 needs_decision=true 并给出中文选项；纯 bug、文案、引导、补图、打磨类不需要拍板。` +
-  `priority 取 1（最高）到 3。同时把票写成 ${CYCLE}/design.md（人类可读）。`,
-  { agentType: 'architect', phase: 'Design', schema: TICKETS, label: '架构师' })
+  `priority 取 1（最高）到 3。同时把票写成 ${CYCLE}/design.md（人类可读）。`), roleOpts('architect', { phase: 'Design', schema: TICKETS, label: '架构师' }))
 
 phase('Critique')
 const critique = await agent(

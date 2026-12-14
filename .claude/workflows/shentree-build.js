@@ -10,6 +10,11 @@ export const meta = {
   ],
 }
 
+// 角色：读 .claude/agents/<role>.md 作为职责说明（不依赖 agent 类型注册，新会话/旧会话都能用）
+const ROLE_MODEL = { architect: undefined, engineer: undefined, reviewer: undefined, artist: 'sonnet', tester: 'sonnet', playtester: 'sonnet' }
+const asRole = (role, prompt) => `你扮演神树项目的「${role}」角色：先完整读 .claude/agents/${role}.md（frontmatter 之后的正文就是你的职责、规则和输出格式），严格照做。\n\n${prompt}`
+const roleOpts = (role, o) => { const r = { ...o }; if (ROLE_MODEL[role]) r.model = ROLE_MODEL[role]; return r }
+
 // args: { cycle: 'docs/cycles/2026-12-14-1', branch: 'cycle/2026-12-14-1', tickets: [...], runs?: 5 }
 const A = args || {}
 const { cycle: CYCLE, branch: BRANCH } = A
@@ -53,24 +58,21 @@ const ticketText = t => `票 ${t.id}「${t.title}」（${t.kind}）\n问题：${
 phase('Build')
 const built = await pipeline(
   TICKETS,
-  (t) => agent(
+  (t) => agent(asRole(roleOf(t), 
     `基线分支：${BRANCH}（先确认 worktree 基于它；如果不是，就 git checkout ${BRANCH} 的内容再开分支）。本轮目录：${CYCLE}。\n${ticketText(t)}\n` +
-    `完成后在分支 ${BRANCH}--${t.id} 上提交。`,
-    { agentType: roleOf(t), isolation: 'worktree', phase: 'Build', schema: IMPL, label: `实现·${t.id}` }),
+    `完成后在分支 ${BRANCH}--${t.id} 上提交。`), roleOpts(roleOf(t), { isolation: 'worktree', phase: 'Build', schema: IMPL, label: `实现·${t.id}` })),
   async (impl, t) => {
     if (!impl) return { t, impl: null, gate: { pass: false, tests: '实现失败' } }
     let cur = impl
     for (let round = 0; round < 3; round++) {
-      const gate = await agent(
+      const gate = await agent(asRole('tester', 
         `测试分支 ${cur.branch}（基线 ${BRANCH}）。改动摘要：${cur.summary}；文件：${(cur.files || []).join(', ')}。\n` +
-        `用 git worktree add 把该分支检出到临时目录再测，测完删掉这个 worktree。按 tester 流程判定能否过关。`,
-        { agentType: 'tester', phase: 'Build', schema: GATE, label: `测试·${t.id}#${round + 1}` })
+        `用 git worktree add 把该分支检出到临时目录再测，测完删掉这个 worktree。按 tester 流程判定能否过关。`), roleOpts('tester', { phase: 'Build', schema: GATE, label: `测试·${t.id}#${round + 1}` }))
       if (gate && gate.pass) return { t, impl: cur, gate }
       if (round === 2) return { t, impl: cur, gate: gate || { pass: false, tests: '测试代理失败' } }
-      const fixed = await agent(
+      const fixed = await agent(asRole(roleOf(t), 
         `返工：分支 ${cur.branch} 没通过测试关卡。\n${ticketText(t)}\n测试报告：${JSON.stringify(gate)}\n` +
-        `检出该分支（git checkout ${cur.branch}），修复问题后在同一分支上追加提交。`,
-        { agentType: roleOf(t), isolation: 'worktree', phase: 'Build', schema: IMPL, label: `返工·${t.id}#${round + 1}` })
+        `检出该分支（git checkout ${cur.branch}），修复问题后在同一分支上追加提交。`), roleOpts(roleOf(t), { isolation: 'worktree', phase: 'Build', schema: IMPL, label: `返工·${t.id}#${round + 1}` }))
       if (!fixed) return { t, impl: cur, gate: gate || { pass: false, tests: '返工失败' } }
       cur = fixed
     }
@@ -92,13 +94,10 @@ const integ = await agent(
 
 phase('Verify')
 const [full, review, play] = await parallel([
-  () => agent(`对 ${BRANCH} 分支（仓库根目录）做全量验收：测试、balance_sim 200 局 any、7 个流派各 60 局、ui_smoke、random 试玩 3 个种子。写 ${CYCLE}/test_report.md。`,
-    { agentType: 'tester', phase: 'Verify', schema: GATE, label: '全量测试' }),
-  () => agent(`审查 git diff main...${BRANCH}（本轮全部改动）。`,
-    { agentType: 'reviewer', phase: 'Verify', schema: REVIEW, label: '代码审查' }),
-  () => agent(`本轮目录：${CYCLE}。对改动后的 ${BRANCH} 做复测：模拟试玩 --runs ${A.runs || 5}，输出到 ${CYCLE}/playtest_after，再加截图审阅。` +
-    `对照 ${CYCLE}/playtest.md（改前基线），写 ${CYCLE}/playtest_after.md：哪些问题改善了、哪些还在、出现了什么新问题。`,
-    { agentType: 'playtester', phase: 'Verify', label: '复测试玩' }),
+  () => agent(asRole('tester', `对 ${BRANCH} 分支（仓库根目录）做全量验收：测试、balance_sim 200 局 any、7 个流派各 60 局、ui_smoke、random 试玩 3 个种子。写 ${CYCLE}/test_report.md。`), roleOpts('tester', { phase: 'Verify', schema: GATE, label: '全量测试' })),
+  () => agent(asRole('reviewer', `审查 git diff main...${BRANCH}（本轮全部改动）。`), roleOpts('reviewer', { phase: 'Verify', schema: REVIEW, label: '代码审查' })),
+  () => agent(asRole('playtester', `本轮目录：${CYCLE}。对改动后的 ${BRANCH} 做复测：模拟试玩 --runs ${A.runs || 5}，输出到 ${CYCLE}/playtest_after，再加截图审阅。` +
+    `对照 ${CYCLE}/playtest.md（改前基线），写 ${CYCLE}/playtest_after.md：哪些问题改善了、哪些还在、出现了什么新问题。`), roleOpts('playtester', { phase: 'Verify', label: '复测试玩' })),
 ])
 
 phase('Report')
