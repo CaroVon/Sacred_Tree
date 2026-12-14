@@ -4,6 +4,8 @@ extends Control
 var run: RunState
 var sel: int = -1
 var prune_mode: bool = false
+## 落叶模式：点一张手牌弃掉（卡死时的出口）。
+var shed_mode: bool = false
 ## 移栽模式：先点要挪的牌（transplant_from），再点新位置。
 var transplant_mode: bool = false
 var transplant_from: Vector2i = BoardView.NO_CELL
@@ -53,6 +55,7 @@ var lbl_res: Label
 var b_end: SealButton
 var b_prune: Button
 var b_redraw: Button
+var b_shed: Button
 var b_harvest: Button
 var b_transplant: Button
 var log_box: VBoxContainer
@@ -399,6 +402,10 @@ func _build() -> void:
 	b_transplant.tooltip_text = "把一张牌连同它后面的枝整体挪到另一个空芽点，保留成熟度。每回合 %d 次。" % Rules.TRANSPLANTS
 	b_redraw = _button(right, "重抽手牌（%d 养分）　[R]" % Rules.REDRAW_COST)
 	b_redraw.pressed.connect(_redraw)
+	b_shed = _button(right, "落叶　[S]")
+	b_shed.pressed.connect(_toggle_shed)
+	b_shed.tooltip_text = "手牌全部打不出时可用，每季 1 次：弃掉 1 张手牌，得 %d 养分，并获得本回合 1 次免费修剪（这次修剪没有堆肥桶加成）。" % Rules.SHED_SAP
+	b_shed.visible = false
 
 	# ---------- 下方：牌库 / 弃牌堆 / 手牌 ----------
 	deck_pile = PileView.new()
@@ -635,6 +642,11 @@ func _refresh() -> void:
 	b_transplant.text = "取消移栽　[T]" if transplant_mode else "移栽　[T]"
 	b_transplant.theme_type_variation = &"ActiveButton" if transplant_mode else &""
 	b_redraw.disabled = not run.can_redraw() or (tut != null and not tut.is_free())
+	if shed_mode and not run.can_shed():
+		shed_mode = false
+	b_shed.visible = tut == null and (run.can_shed() or shed_mode)
+	b_shed.text = "取消落叶　[S]" if shed_mode else "落叶（本季 1 次）　[S]"
+	b_shed.theme_type_variation = &"ActiveButton" if shed_mode else &"PrimaryButton"
 	# 手牌全都打不出去：把修剪、移栽亮出来
 	if run.hand_stuck() and tut == null:
 		if not prune_mode and not b_prune.disabled:
@@ -686,10 +698,13 @@ func _refresh_hand() -> void:
 	var discarding := run.phase == RunState.Phase.DISCARD
 	for ch in hand_view.cards():
 		var can := not _targets_of(ch.index).is_empty()
-		ch.disabled = not can and not discarding
+		ch.disabled = not can and not discarding and not shed_mode
 		ch.selected = ch.index == sel
 		if discarding:
 			ch.note = "点击弃掉"
+			ch.note_alert = true
+		elif shed_mode:
+			ch.note = "点击落叶：弃掉换 %d 养分" % Rules.SHED_SAP
 			ch.note_alert = true
 		elif run.is_fresh(ch.index):
 			ch.note = "刚剪下：下回合可用"
@@ -734,6 +749,8 @@ func _refresh_hint() -> void:
 		hint.text = "移栽模式：点一张牌，把它和它后面的枝一起挪走。"
 	elif transplant_mode:
 		hint.text = "移栽%s：点亮的格子是新位置（整段枝随新朝向旋转）。右键或 Esc 取消。" % _nm(run.tree.at(transplant_from))
+	elif shed_mode:
+		hint.text = "落叶：点一张手牌弃掉，得 %d 养分，并获得本回合 1 次免费修剪。每季只能用 1 次。按 S 或 Esc 取消。" % Rules.SHED_SAP
 	elif prune_mode:
 		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 下回合能打出的手牌最多，其次脉动损失最小。"
 	elif sel >= 0:
@@ -747,6 +764,8 @@ func _refresh_hint() -> void:
 				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, a.playable_next, redraw]
 		else:
 			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点。" % redraw
+		if run.can_shed():
+			hint.text += "也可以「落叶」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
@@ -765,6 +784,9 @@ func _select(i: int) -> void:
 			Game.sfx(&"click", 0.8)
 			_hand_sig = ""
 			_after_action()
+		return
+	if shed_mode:
+		_shed(i)
 		return
 	Game.sfx(&"click", 1.2)
 	sel = -1 if sel == i else i
@@ -1078,12 +1100,39 @@ func _on_hover_cleared() -> void:
 	_refresh_hint()
 
 
+func _toggle_shed() -> void:
+	if tut != null or board.is_animating():
+		return
+	if not shed_mode and not run.can_shed():
+		return
+	shed_mode = not shed_mode
+	sel = -1
+	prune_mode = false
+	_cancel_transplant()
+	_refresh()
+
+
+## 落叶：弃掉第 i 张手牌；成功后直接进入修剪模式，用掉送的那次修剪。
+func _shed(i: int) -> void:
+	shed_mode = false
+	if not run.shed(i):
+		_refresh()
+		return
+	Game.sfx(&"prune")
+	_hand_sig = ""
+	sel = -1
+	prune_mode = run.can_prune()
+	flash = {}
+	_after_action()
+
+
 func _toggle_prune() -> void:
 	if not run.can_prune() and not prune_mode:
 		return
 	if tut and not tut.can_prune_mode() and not prune_mode:
 		return
 	prune_mode = not prune_mode
+	shed_mode = false
 	sel = -1
 	_cancel_transplant()
 	_refresh()
@@ -1096,6 +1145,7 @@ func _toggle_transplant() -> void:
 		transplant_mode = true
 		transplant_from = BoardView.NO_CELL
 		prune_mode = false
+		shed_mode = false
 		sel = -1
 	_refresh()
 
@@ -1657,6 +1707,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				board.reset_view()
 		KEY_R:
 			_redraw()
+		KEY_S:
+			_toggle_shed()
 		KEY_L:
 			_toggle_log()
 		KEY_H:
@@ -1664,6 +1716,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_ESCAPE:
 			sel = -1
 			prune_mode = false
+			shed_mode = false
 			_cancel_transplant()
 			_refresh()
 		_:

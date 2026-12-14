@@ -31,6 +31,8 @@ const PRUNES := 1
 ## 每回合可移栽次数（把一张牌连同子枝挪到另一个芽点）。
 const TRANSPLANTS := 1
 const REDRAW_COST := 2
+## 落叶（手牌全部打不出时弃 1 张）换得的养分；每季限 1 次，另送本回合 1 次修剪。
+const SHED_SAP := 1
 const SKIP_REWARD_SAP := 3
 const REWARD_CHOICES := 3
 const RELIC_CHOICES := 3
@@ -165,7 +167,7 @@ static func help_text() -> String:
 · 本季累计达标后可以提前收获，剩余每回合得 %d 养分。每季结束都会进集市。
 · 牌型：长茎（末梢深度 ≥6）该末梢 ×2；星芒（一张牌长出 3 条子枝）流出 ×2；闭环（藤的父牌同源）×2；对称 总分 ×1.5。
 · 牌桌：滚轮或触控板捏合缩放，右键拖动平移，双击右键或 F 复位。牌桌每年外扩一圈，树心每年多长 1 个芽点。
-· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点。
+· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点；手牌全部打不出时还可以「落叶」（每季 1 次）：弃 1 张手牌换 %d 养分，并多 1 次修剪。
 · 每季超过目标 10 倍、100 倍、1000 倍，各多得 %d 养分。
 · 地块：%s。
-· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.PRUNES, Rules.TRANSPLANTS, Rules.HARVEST_SAP_PER_TURN, Rules.OVERKILL_SAP, Land.legend()]
+· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，S 落叶，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.PRUNES, Rules.TRANSPLANTS, Rules.HARVEST_SAP_PER_TURN, Rules.SHED_SAP, Rules.OVERKILL_SAP, Land.legend()]

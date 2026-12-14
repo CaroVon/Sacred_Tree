@@ -157,7 +157,8 @@ static func free_ports(t: TreeModel, ctx: Pulse.Context) -> int:
 	return n
 
 
-## 卡住时：先试修剪（剪掉不超过 3 张、损失最小的一段），否则花养分重抽。
+## 卡住时：先试修剪（剪掉不超过 3 张、损失最小的一段），否则花养分重抽；
+## 都不行时用「落叶」弃掉偏好最低的一张手牌（换 1 养分和 1 次修剪，下一轮解套再用这次修剪）。
 func _unstick(s: RunState) -> bool:
 	if s.can_prune():
 		var ctx := s.ctx()
@@ -179,6 +180,12 @@ func _unstick(s: RunState) -> bool:
 			return s.prune(best_k) >= 0
 	if s.can_redraw():
 		return s.redraw()
+	if s.can_shed():
+		var worst := 0
+		for i in s.hand.size():
+			if _rank_card(s.hand[i]) > _rank_card(s.hand[worst]):
+				worst = i
+		return s.shed(worst)
 	return false
 
 
