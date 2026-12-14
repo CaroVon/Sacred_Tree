@@ -1902,7 +1902,11 @@ func _toast(msgs: Array[String]) -> void:
 func _show_phase_modal() -> void:
 	match run.phase:
 		RunState.Phase.REWARD when tut != null:
-			_finish_tutorial_modal()
+			# 春季结束：先分页看规则小结（气泡卡，名词可悬停），看完再弹完成窗
+			if tut.summary_done():
+				_finish_tutorial_modal()
+			else:
+				tut.begin_summary()
 		RunState.Phase.REWARD when run.legend_reward:
 			var btns: Array = []
 			for i in run.reward_options.size():
@@ -2276,6 +2280,8 @@ func _tut_continue() -> void:
 		return
 	tut.next(run)
 	_refresh()
+	if tut.summary_done() and run.phase == RunState.Phase.REWARD:
+		_finish_tutorial_modal()
 
 
 ## 按当前状态重算这一拍，更新气泡卡、聚光目标和顶部提示栏。
@@ -2289,7 +2295,7 @@ func _refresh_tutorial() -> void:
 		_tut_action = ""
 		coach.hide_beat()
 		return
-	var key := "%d|%s|%s" % [tut.step, bt.action, bt.target]
+	var key := "%d|%d|%s|%s" % [tut.step, tut.summary_page, bt.action, bt.target]
 	if key == _tut_beat_key:
 		return
 	var first := _tut_beat_key == ""
@@ -2297,7 +2303,7 @@ func _refresh_tutorial() -> void:
 	_tut_target = bt.target
 	_tut_action = CoachMark.plain(bt.action)
 	var terms := tut.take_new_terms([bt.action, bt.why])
-	coach.show_beat("新手指导 · 第 %d / %d 步" % [tut.step + 1, tut.steps.size()], bt.action, bt.why, terms, bt.cont)
+	coach.show_beat(tut.progress_text(), bt.action, bt.why, terms, bt.cont)
 	# 指到牌桌上的东西时让它们闪一下
 	var cells := _tut_cells(bt.target)
 	if not cells.is_empty() and not bt.target == "cells":
@@ -2314,6 +2320,11 @@ func _tut_cells(target: String) -> Array:
 		out.append(TreeModel.SEED_KEY)
 	elif target == "tips":
 		out.append_array(board.pulse.tip_list if board.pulse else [])
+	elif target == "ends":
+		# 没有芽点的牌（果、藤……）：接上它们，这根枝就封死了
+		for n: TreeNode in run.tree.nodes.values():
+			if not n.is_seed() and Growth.ports_of(n, run.ctx()).is_empty():
+				out.append(n.key)
 	elif target == "cells":
 		out.append_array(_targets().keys())
 	elif target.begins_with("node:"):
@@ -2361,20 +2372,9 @@ func _tut_rects(target: String) -> Array:
 func _finish_tutorial_modal() -> void:
 	if coach:
 		coach.hide_beat()
+	# 规则已经在前面的小结里分页讲过，这里只收尾
 	_open_modal("新手指导完成",
-		"你已经学会了神树的全部基本操作。正式对局里还有这些：
-"
-		+ "· 一局三年，每年春夏秋冬四季加一个天灾季，每季要达到目标分数，否则神树停止生长。
-"
-		+ "· 季节各有特性：春多抽一张、夏多放一张、秋末端牌 ×1.5、冬季末最老的末梢会枯萎。
-"
-		+ "· 每季达标后三选一加一张新牌，然后进集市花养分买牌、刻年轮、改造土地；度过天灾后还能选一件器物。
-"
-		+ "· 土地有沃土（+2）、岩石（不能长）、泉眼（相邻末梢 +2）。
-"
-		+ "· 树的形状还能组成长茎、星芒、闭环、对称等牌型，带来额外倍率。
-"
-		+ "三年之后，神树成年。",
+		"你已经学会了神树的全部基本操作。三年之后，神树成年。\n忘了规则可以按 H 查看，名词解释在图鉴的「规则与名词」里。",
 		[{"label": "开始新的一局", "fn": _tutorial_to_new_run, "primary": true},
 		 {"label": "返回主菜单", "fn": _skip_tutorial}])
 
