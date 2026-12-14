@@ -21,6 +21,10 @@ var stats_box: PrintBox
 var hud: Control
 var left_col: VBoxContainer
 var hint_box: PanelContainer
+## 提示条的两档样式：普通档与警告档（强调色底、字号 +2），见 _set_hint / _hint_style。
+var _hint_sb: StyleBoxFlat
+var _hint_sb_warn: StyleBoxFlat
+var _hint_warn: bool = false
 var deck_pile: PileView
 var discard_pile: PileView
 var log_panel: PrintBox
@@ -39,6 +43,8 @@ var lbl_pulse: Label
 var lbl_sap: Label
 var lbl_piles: Label
 var lbl_acts: Label
+## 常驻「空芽点 N」（按茎来数，与 run.free_buds() 一致；N<=1 变琥珀色）。
+var lbl_buds: Label
 var lbl_heat: Label
 var lbl_res: Label
 var b_end: SealButton
@@ -217,6 +223,10 @@ func _build() -> void:
 	sv.add_child(bar)
 	lbl_sap = _row(sv, "养分储备", "")[1]
 	lbl_acts = _row(sv, "可放 / 剪 / 移栽", "")[1]
+	var buds_row := _row(sv, "空芽点", "")
+	lbl_buds = buds_row[1]
+	buds_row[0].tooltip_text = "树上空着、还能长新牌的芽点数（按一张普通的茎来数；有深度要求的牌能放的位置可能更少）。\n降到 0 时手牌就放不上去了，只能靠修剪、移栽、重抽或落叶腾出位置。"
+	buds_row[0].mouse_filter = Control.MOUSE_FILTER_STOP
 	var heat_row := _row(sv, "火候 / 已燃烧", "")
 	lbl_heat = heat_row[1]
 	heat_row[0].tooltip_text = "火候：每有一张牌离开牌桌（修剪、冬季枯萎、天灾、祭坛）就 +1，整局累积不清零。熔炉流派的牌按火候翻倍。"
@@ -280,6 +290,12 @@ func _build() -> void:
 	hsb.content_margin_top = 5
 	hsb.content_margin_bottom = 5
 	hint_box.add_theme_stylebox_override("panel", hsb)
+	_hint_sb = hsb
+	_hint_sb_warn = hsb.duplicate()
+	_hint_sb_warn.bg_color = Color(Palette.TERRA.darkened(0.1), 0.95)
+	_hint_sb_warn.border_color = Palette.OCHRE.lightened(0.2)
+	_hint_sb_warn.border_width_top = 2
+	_hint_sb_warn.border_width_bottom = 2
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(hint_box)
@@ -547,6 +563,7 @@ func _refresh() -> void:
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
 	board.ctx = run.ctx()
 	board.set_state(run.tree, res, _targets(), prune_mode or (transplant_mode and transplant_from == BoardView.NO_CELL), flash)
 	if transplant_mode and transplant_from != BoardView.NO_CELL:
@@ -593,6 +610,11 @@ func _refresh() -> void:
 	lbl_sap.text = str(run.sap)
 	lbl_piles.text = "%d / %d" % [run.deck.size(), run.discard.size()]
 	lbl_acts.text = "%d / %d / %d" % [run.plays, run.prunes, run.transplants]
+	var buds := run.free_buds()
+	lbl_buds.text = str(buds)
+	var buds_col := Palette.OCHRE.darkened(0.1) if buds <= 1 else Palette.INK
+	for l: Label in [lbl_buds, lbl_buds.get_parent().get_child(0)]:
+		l.add_theme_color_override("font_color", buds_col)
 	lbl_heat.text = "%d / %d" % [run.heat, run.burned_total]
 	lbl_heat.get_parent().visible = run.heat > 0 or res.family_counts.has(&"forge")
 	_refresh_resonance(res)
@@ -678,7 +700,30 @@ func _refresh_hand() -> void:
 	b_end.urge = run.phase == RunState.Phase.PLAY and (run.plays <= 0 or hand_view.cards().all(func(c): return c.disabled))
 
 
+## 设置提示条文字；warn = true 时用警告档（强调色底、字号 +2）。
+## 其他需要醒目警告的提示（没有空芽点、冬季枯萎等）也走这里，不要另写一套样式。
+func _set_hint(text: String, warn: bool = false) -> void:
+	hint.text = text
+	_hint_style(warn)
+
+
+## 切换提示条的普通档 / 警告档。
+func _hint_style(warn: bool) -> void:
+	if warn == _hint_warn:
+		return
+	_hint_warn = warn
+	hint_box.add_theme_stylebox_override("panel", _hint_sb_warn if warn else _hint_sb)
+	hint.remove_theme_font_size_override("font_size")
+	hint.remove_theme_color_override("font_color")
+	if warn:
+		hint.add_theme_font_size_override("font_size", hint.get_theme_font_size(&"font_size") + 2)
+		hint.add_theme_color_override("font_color", Palette.CREAM)
+	else:
+		hint.add_theme_color_override("font_color", Palette.INK)
+
+
 func _refresh_hint() -> void:
+	_hint_style(false)
 	if run.phase == RunState.Phase.DISCARD:
 		hint.text = "手牌超过上限 %d：点手牌弃掉，还需弃 %d 张。" % [run.hand_limit(), run.overflow()]
 	elif transplant_mode and transplant_from == BoardView.NO_CELL:
@@ -821,6 +866,8 @@ func _on_cell_hovered(c: Vector2i) -> void:
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
+	_hint_style(false)
 	board.set_trace(BoardView.NO_CELL)
 	board.set_chain("")
 	if transplant_mode:
@@ -938,7 +985,18 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	var mult := ""
 	if after.total_mult != 1.0:
 		mult = "（整树 ×%s）" % Pulse.num(after.total_mult)
-	hint.text = "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
+	# 空芽点变化：放下后归零、手里还有别的牌要长上树时，警告「封死整棵树」并把预览牌描红
+	var buds_now := run.free_buds()
+	var buds_after := run.free_buds_after(after_tree)
+	var buds := "空芽点 %d → %d" % [buds_now, buds_after]
+	var seal := buds_after == 0 and run.hand.size() > 1
+	board.ghost_alert = seal
+	var text := "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
+	if seal:
+		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或落叶。%s" % [buds, text]
+	else:
+		text += "%s%s。" % ["" if parts.is_empty() else "；", buds]
+	_set_hint(text, seal)
 
 
 func _nm(n: TreeNode) -> String:
@@ -956,6 +1014,7 @@ func _on_hover_cleared() -> void:
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
 	board.set_trace(BoardView.NO_CELL)
 	board.set_chain("")
 	board.queue_redraw()

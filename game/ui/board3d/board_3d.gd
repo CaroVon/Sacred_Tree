@@ -1391,6 +1391,9 @@ func _process(dt: float) -> void:
 
 ## 预览地块：悬停可放置格时，一块半透明的地块浮在格子上方。
 var _ghost_mat: ShaderMaterial
+const GHOST_GLOW_COLOR := Color(0.95, 0.76, 0.40)
+const GHOST_ALERT_COLOR := Color(0.95, 0.18, 0.10)
+const GHOST_ALERT_TINT := Color(1.0, 0.72, 0.66)
 
 
 func _update_ghost() -> void:
@@ -1411,6 +1414,10 @@ func _update_ghost() -> void:
 		_ghost_type = gt
 		_piece_root.add_child(_ghost)
 	_ghost.visible = true
+	# 描红：放下去会封死整棵树
+	_ghost_mat.set_shader_parameter("glow", 1.6 if ghost_alert else 0.8)
+	_ghost_mat.set_shader_parameter("glow_color", GHOST_ALERT_COLOR if ghost_alert else GHOST_GLOW_COLOR)
+	_ghost_mat.set_shader_parameter("modulate", GHOST_ALERT_TINT if ghost_alert else Color.WHITE)
 	var bob := 0.04 * sin(_clock * 3.0) if not Game.reduce_motion else 0.0
 	_ghost.position = _wpos(hover, 0.22 + bob)
 
