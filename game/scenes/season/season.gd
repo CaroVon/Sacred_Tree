@@ -690,7 +690,7 @@ func _refresh_hint() -> void:
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
-		hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点。"
+		hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点（末端牌也能加芽点）。"
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():

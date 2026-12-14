@@ -76,7 +76,7 @@ const MARKS := {
 	&"echo": {"name": "回响", "short": "响", "price": 12, "desc": "流出养分 ×2"},
 }
 ## 芽点服务：给一张牌在指定方向加 1 个芽点。
-const PORT_PRICE := 5
+const PORT_PRICE := 4
 const MAX_EXTRA_PORTS := 2
 const MARKET_CARD_OFFERS := 5
 const MARKET_RELIC_OFFERS := 2

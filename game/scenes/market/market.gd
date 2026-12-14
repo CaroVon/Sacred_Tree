@@ -319,7 +319,7 @@ func _refresh() -> void:
 		_service("年轮「%s」（%d）：%s" % [info.name, mp, info.desc], run.sap >= mp,
 			pick == Pick.MARK and pick_mark == m, _start_pick.bind(Pick.MARK, m))
 	var low := run.free_buds() < Rules.LOW_BUDS
-	var pb := _service(("★ 推荐（树上只剩 %d 个空芽点）· " % run.free_buds() if low else "") + "芽点（%d）：选一张牌，再选一个方向，给它多加一个芽点（每张最多 %d 个）" % [run.service_price(Rules.PORT_PRICE), Rules.MAX_EXTRA_PORTS],
+	var pb := _service(("★ 推荐（树上只剩 %d 个空芽点）· " % run.free_buds() if low else "") + "芽点（%d）：选一张牌，再选一个方向，给它多加一个芽点（每张最多 %d 个；末端牌也能加芽点）" % [run.service_price(Rules.PORT_PRICE), Rules.MAX_EXTRA_PORTS],
 		run.sap >= run.service_price(Rules.PORT_PRICE), pick == Pick.PORT, _start_pick.bind(Pick.PORT, &""))
 	if low:
 		services.move_child(pb, 0)
