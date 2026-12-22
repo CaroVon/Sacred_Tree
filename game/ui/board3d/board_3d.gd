@@ -1731,6 +1731,17 @@ func _draw_diagram(t: TreeModel, pulse: Pulse.Result, k: float, a: float) -> voi
 			_text_outlined(title, p + Vector2(-hex_size * 0.55, hex_size * 0.5), ms, int(12 * k), Color(Palette.GOLD, a), halo)
 
 
+## 悬停卡片里「输出 / 流出 / 收获」那一行。数字一律走 Pulse.big()，后期不会露出 9 位原始整数。
+static func hover_flow_text(n: TreeNode, pulse: Pulse.Result) -> String:
+	if n.is_seed():
+		return "每次脉动输出 %s" % Pulse.big(pulse.out.get(n.key, 0) if pulse else 0)
+	if pulse == null:
+		return ""
+	if pulse.tips.has(n.key) and pulse.contrib.has(n.key):
+		return "末梢收获 %s" % Pulse.big(pulse.contrib[n.key])
+	return "流出 %s" % Pulse.big(pulse.out.get(n.key, 0))
+
+
 ## 悬停卡片：名字、类别、效果、本次流出 / 收获、年轮。
 func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 	var lines: Array = []   # [文本, 字号, 颜色, 字体]
@@ -1738,7 +1749,7 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 	var sk := maxf(1.0, k * 0.85)
 	if n.is_seed():
 		lines.append(["树心", int(20 * sk), Palette.INK, Palette.title()])
-		lines.append(["每次脉动输出 %d" % (pulse.out.get(n.key, 0) if pulse else 0), int(14 * sk), Palette.SOFT, body])
+		lines.append([hover_flow_text(n, pulse), int(14 * sk), Palette.SOFT, body])
 	else:
 		var def := n.def()
 		var col := Palette.card_color(def.color_key)
@@ -1748,10 +1759,8 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		lines.append([def.tag_line(), int(13 * sk), col.darkened(0.2), body])
 		lines.append([Pulse.effect_text(def, n) + "　" + def.desc, int(13 * sk), Palette.SOFT, body, true])
 		if pulse:
-			if pulse.tips.has(n.key) and pulse.contrib.has(n.key):
-				lines.append(["末梢收获 %s" % Pulse.big(pulse.contrib[n.key]), int(15 * sk), Palette.TERRA, body])
-			else:
-				lines.append(["流出 %d" % pulse.out.get(n.key, 0), int(15 * sk), Palette.INK, body])
+			var harvest := pulse.tips.has(n.key) and pulse.contrib.has(n.key)
+			lines.append([hover_flow_text(n, pulse), int(15 * sk), Palette.TERRA if harvest else Palette.INK, body])
 		if not n.marks.is_empty():
 			lines.append(["年轮：" + "、".join(n.marks.map(func(m): return Rules.mark_name(m))), int(13 * sk), Palette.GOLD.darkened(0.2), body])
 	# 长说明折行，卡片不再横跨半个牌桌，才放得进光标格旁边

@@ -1010,6 +1010,11 @@ func _left_col_bottom() -> float:
 	return bottom
 
 
+## 放牌预览里「被接上的末梢」那一句：说人话，不说「不再是末梢：树心 −1」。
+static func lost_tips_text(lost: Array[String]) -> String:
+	return "接上后%s不再计分（不再是末梢）：%s" % ["它" if lost.size() == 1 else "它们", "、".join(lost)]
+
+
 ## 悬停目标格：画预览牌，标出每个末梢收获的增减，并用一句话说清楚为什么。
 func _preview_placement(c: Vector2i, now: int) -> void:
 	var after_tree := run.tree_after_place(sel, c)
@@ -1039,7 +1044,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	if not gained.is_empty():
 		parts.append("、".join(gained))
 	if not lost.is_empty():
-		parts.append("接上新牌后不再单独计分：" + "、".join(lost))
+		parts.append(lost_tips_text(lost))
 	var mult := ""
 	if after.total_mult != 1.0:
 		mult = "（整树 ×%s）" % Pulse.num(after.total_mult)
@@ -2146,7 +2151,7 @@ func _relic_button(b: Dictionary) -> Button:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(row)
 	var art := ArtView.new()
-	art.art_id = rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.custom_minimum_size = Vector2(76, 76)
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -2239,7 +2244,7 @@ func _relic_gain_fx(rid: StringName) -> void:
 		return
 	modal.visible = false
 	var art := ArtView.new()
-	art.art_id = rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.size = Vector2(96, 96)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE

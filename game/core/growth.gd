@@ -316,10 +316,10 @@ static func why_not(tree: TreeModel, type: StringName, c: Vector2i, ctx: Pulse.C
 			else:
 				near.append(_nm(m))
 		if near.is_empty() and ends.is_empty():
-			return "这里离树太远：新牌只能接在已有牌的空芽点上（粉色短线）。"
+			return "这里离树太远：新牌只能接在已有牌的空芽点上（选牌后显示的绿色短箭头）。"
 		if near.is_empty():
 			return "旁边的%s是末端牌，没有芽点，不能在它后面继续生长。" % "、".join(ends)
-		return "旁边的%s没有芽点朝向这里——芽点跟着牌的朝向转，看牌上伸出的粉色短线。" % "、".join(near)
+		return "旁边的%s没有芽点朝向这里——芽点跟着牌的朝向转，看牌上伸出的绿色短箭头。" % "、".join(near)
 	if def.min_depth > 0:
 		var best := 0
 		for n in pointing:
