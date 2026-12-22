@@ -25,9 +25,12 @@ const REST_GAP := 34.0
 const MAX_SPACING := 150.0
 const FAN_ROT := 0.042
 const FAN_DROP := 5.0
+## 扇形两端最多下沉这么多（7 张手牌时最外侧正好到这里；更多张时不再继续往下掉）。
+const FAN_DROP_MAX := 45.0
 ## 自动收起：鼠标离开屏幕底部这么高的区域、也没悬停手牌时，整手下沉 TUCK 像素。
+## 收起后最外侧的牌也要露出 ≥40%（牌顶的名字条完整可见），见 visible_fraction。
 const WAKE_ZONE := 300.0
-const TUCK := 150.0
+const TUCK := 120.0
 ## 手牌区域的最大宽度。
 const MAX_WIDTH := 900.0
 ## 抽牌飞行时长与错开间隔。
@@ -266,13 +269,32 @@ func _start_leave(s: Slot, to: Vector2, to_scl: float, flip_to: float, to_alpha:
 	_leaving.append(s)
 
 
+func _spacing() -> float:
+	return minf(MAX_SPACING, MAX_WIDTH / maxf(1.0, _slots.size()))
+
+
+## 每帧向目标靠拢的比例；减少动效时直接到位（悬停抬起、让位都不做过渡）。
+static func follow_rate(dt: float, reduce_motion: bool) -> float:
+	return 1.0 if reduce_motion else 1.0 - exp(-dt * 16.0)
+
+
+## 扇形里偏离中心 o 张的牌，支点（牌底）的 y；h 为本控件高度，tuck 为收起程度 0..1。
+static func fan_y(o: float, h: float, tuck: float) -> float:
+	return h - REST_GAP + minf(o * o * FAN_DROP, FAN_DROP_MAX) + TUCK * Fx.ease_in_out(tuck)
+
+
+## 不旋转、不缩放时这张牌在高 h 的区域里露出的比例（0..1）。
+static func visible_fraction(o: float, h: float, tuck: float) -> float:
+	return clampf((h - (fan_y(o, h, tuck) - CARD_H)) / CARD_H, 0.0, 1.0)
+
+
 ## 扇形里第 i 张牌的目标支点、角度、缩放。
 func _target(i: int) -> Array:
 	var n := _slots.size()
-	var spacing := minf(MAX_SPACING, MAX_WIDTH / maxf(1.0, n))
+	var spacing := _spacing()
 	var o := float(i) - (n - 1) * 0.5
 	var x := size.x * 0.5 + o * spacing
-	var y := size.y - REST_GAP + o * o * FAN_DROP + TUCK * Fx.ease_in_out(_tuck)
+	var y := fan_y(o, size.y, _tuck)
 	var rot := o * FAN_ROT
 	var scl := 1.0
 	var cv := _slots[i].cv
@@ -305,7 +327,7 @@ func _snap_all() -> void:
 
 
 func _process(dt: float) -> void:
-	var k := 1.0 - exp(-dt * 16.0)
+	var k := follow_rate(dt, Game.reduce_motion)
 	# 自动收起：鼠标在牌桌上（或正在拖牌）时手牌下沉，别挡住牌桌下沿
 	var m := get_local_mouse_position()
 	var dragging := get_viewport().gui_is_dragging()
@@ -316,8 +338,13 @@ func _process(dt: float) -> void:
 		_tuck = 1.0 if want else 0.0
 	else:
 		_tuck = move_toward(_tuck, 1.0 if want else 0.0, dt * (5.0 if want else 8.0))
+	# 牌顶名字条常驻（悬停的那张整张放大可见，不需要）；右侧被下一张压住的部分让开
+	var overlap := maxf(0.0, CARD_W - _spacing())
+	var last := _slots.size() - 1
 	for i in _slots.size():
-		_slots[i].cv.name_on_top = _tuck if i != _hover else 0.0
+		var cv := _slots[i].cv
+		cv.name_on_top = 0.0 if i == _hover else 1.0
+		cv.name_inset_right = 0.0 if (i == last or i + 1 == _hover) else overlap
 	for i in _slots.size():
 		var s := _slots[i]
 		var tg := _target(i)
