@@ -28,6 +28,8 @@ var tabs: TabBar
 var _tab_nodes: Array = []
 ## 集市卖的牌下方写效果说明的高度。
 const OFFER_DESC_H := 176.0
+## 摊位牌说明的字号档：说明栏比季节里的宽裕，先试大号。
+const OFFER_DESC_FS := [20, 19, 18, 17, 16, 15]
 
 var deck_pile: PileView
 var fly_layer: Control
@@ -304,7 +306,9 @@ func _refresh() -> void:
 		cv.custom_minimum_size = Vector2(OFFER_W, OFFER_H + OFFER_DESC_H)
 		var price := run.card_price(id)
 		cv.disabled = run.sap < price
-		cv.note = "%d 养分" % price
+		cv.price = price
+		cv.price_ok = not cv.disabled
+		cv.desc_sizes = OFFER_DESC_FS
 		cv.pressed.connect(_buy.bind(i))
 		offers.add_child(cv)
 	if run.market_cards.is_empty():
@@ -410,15 +414,30 @@ func _relic_offer(i: int) -> Button:
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(head)
 	var n := Label.new()
-	n.text = "%s　%d 养分" % [r.display_name, run.relic_price(rid)]
+	n.text = r.display_name
 	n.theme_type_variation = &"TitleLabel"
 	n.add_theme_font_size_override("font_size", 20)
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(n)
+	head.add_child(n)
+	# 价签和牌面同一种样式；买不起时土红灰化（装备槽满导致的不可买不算买不起）
+	var tag := PriceTag.new()
+	var rp := run.relic_price(rid)
+	tag.font_size = 18
+	tag.price = rp
+	tag.affordable = run.sap >= rp
+	tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(tag)
 	var d := Label.new()
 	d.text = r.desc
-	d.theme_type_variation = &"SoftLabel"
+	d.theme_type_variation = &"BodyLabel"
+	# 墨色正文，比原来的 SoftLabel 灰字对比度高（数值见提交说明）
+	d.add_theme_color_override("font_color", Palette.INK)
+	d.add_theme_font_size_override("font_size", 17)
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(d)

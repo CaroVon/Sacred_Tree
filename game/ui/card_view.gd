@@ -32,6 +32,21 @@ var note_alert: bool = false:
 	set(v):
 		note_alert = v
 		queue_redraw()
+## 集市价签：>= 0 时在牌下画一枚独立价签（PriceTag 样式），代替 note。
+var price: int = -1:
+	set(v):
+		price = v
+		queue_redraw()
+## 买得起吗。买不起时只把价签变成土红灰化，牌面不调淡（disabled 仍挡住点击）。
+var price_ok: bool = true:
+	set(v):
+		price_ok = v
+		queue_redraw()
+## 效果说明可用的字号档（从大到小）。集市地方宽裕，用更大的几档。
+var desc_sizes: Array = DESC_FS:
+	set(v):
+		desc_sizes = v
+		queue_redraw()
 var draggable: bool = true
 ## 手牌收起时在牌顶写名字（0..1 透明度），否则名字会被屏幕底边挡住。
 var name_on_top: float = 0.0:
@@ -146,11 +161,19 @@ func _draw() -> void:
 		return
 	# 牌下方的效果说明（奖励、集市这些要做决定的地方用）
 	var csize := Vector2(size.x, size.y - desc_h)
-	if desc_h > 0.0:
-		_draw_desc(def, Rect2(0, csize.y + 6.0, size.x, desc_h - 6.0))
-
 	# 等比缩放系数
 	var k: float = csize.x / W
+	var price_fs := maxi(PriceTag.MIN_FS, int(round(24.0 * k)))
+	var price_mode := price >= 0
+	if desc_h > 0.0:
+		var drect := Rect2(0, csize.y + 6.0, size.x, desc_h - 6.0)
+		if price_mode:
+			# 价签单独占说明栏顶部一行，居中
+			var tsz := PriceTag.tag_size(price, price_fs)
+			PriceTag.draw_tag(self, Vector2((size.x - tsz.x) * 0.5, drect.position.y + 2.0), price, price_ok, price_fs)
+			var used := tsz.y + 8.0
+			drect = Rect2(drect.position.x, drect.position.y + used, drect.size.x, drect.size.y - used)
+		_draw_desc(def, drect)
 	# 图版尽量按 3:4 竖版填满宽度，题名带留够空间
 	var art_h: float = minf(csize.x * ART_ASPECT, csize.y - BAND_MIN * k)
 	var band: float = csize.y - art_h
@@ -214,7 +237,11 @@ func _draw() -> void:
 	# 第二行：分类铭牌（或者「为什么不能出」的提示）
 	var body := Palette.body()
 	var sub_y := band_rect.position.y + 46.0 * k
-	if disabled:
+	if price_mode and desc_h <= 0.0:
+		# 没有说明栏时价签就画在题名带第二行
+		var tsz3 := PriceTag.tag_size(price, price_fs)
+		PriceTag.draw_tag(self, Vector2(o.x + (csize.x - tsz3.x) * 0.5, sub_y - tsz3.y * 0.7), price, price_ok, price_fs)
+	elif disabled and not price_mode:
 		# 不可用：在题名带上盖一枚小红牌，别去糊住插画
 		var tag := "暂不可用"
 		var tfs := int(round(12.0 * k))
@@ -266,7 +293,7 @@ func _draw() -> void:
 	if index >= 0 and index < 9:
 		_draw_index_badge(o, index + 1, accent, k)
 
-	if disabled:
+	if disabled and not price_mode:
 		# 整张卡退成一层淡影，题名带上的小红牌说明原因
 		draw_rect(Rect2(o.x, art_rect.position.y, csize.x, art_h), Color(Palette.PAPER, 0.42))
 		draw_rect(r, Color(Palette.PAPER, 0.18))
@@ -300,23 +327,24 @@ const DESC_FS := [17, 16, 15]
 
 ## 效果说明：一块浅底，写完整的效果文字。
 func _draw_desc(def: CardDef, rect: Rect2) -> void:
-	draw_rect(rect, Color(Palette.SHEET, 0.92))
+	# 不透明米色衬底 + 墨色字：INK / CREAM ≈ 12.2:1
+	draw_rect(rect, Palette.CREAM)
 	draw_rect(rect, Color(Palette.INK, 0.25), false, 1.0)
 	var f := Palette.body()
 	var txt := def.desc
 	if def.rarity >= 2:
 		txt = "【传说】" + txt
-	var fit := fit_desc(f, txt, Vector2(rect.size.x - 16, rect.size.y - 8))
+	var fit := fit_desc(f, txt, Vector2(rect.size.x - 16, rect.size.y - 8), desc_sizes)
 	draw_multiline_string(f, rect.position + Vector2(8, 4 + f.get_ascent(fit[1])), fit[0], HORIZONTAL_ALIGNMENT_LEFT,
 		rect.size.x - 16, fit[1], -1, Palette.INK)
 
 
 ## 让一段说明放进 box：返回 [文字, 字号]。字号按 DESC_FS 逐档缩小，最小档仍放不下就截断加「…」。
-static func fit_desc(f: Font, txt: String, box: Vector2) -> Array:
-	for fs in DESC_FS:
+static func fit_desc(f: Font, txt: String, box: Vector2, sizes: Array = DESC_FS) -> Array:
+	for fs in sizes:
 		if f.get_multiline_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, box.x, fs).y <= box.y:
 			return [txt, fs]
-	var fs_min: int = DESC_FS[-1]
+	var fs_min: int = sizes[-1]
 	var n := txt.length() - 1
 	while n > 0 and f.get_multiline_string_size(txt.left(n) + "…", HORIZONTAL_ALIGNMENT_LEFT, box.x, fs_min).y > box.y:
 		n -= 1

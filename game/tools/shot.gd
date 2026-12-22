@@ -62,6 +62,10 @@ func _run(scene: String, out: String, turns: int, run_seed: int) -> void:
 		game.run.sap = 30
 		game.run.relics.append(&"dew")
 		game.run._open_market()
+	# sap=N：截图前改成 N 养分（集市里看买得起 / 买不起两种价签）
+	for x in OS.get_cmdline_user_args():
+		if x.begins_with("sap="):
+			game.run.sap = int(x.substr(4))
 	var path: String = game.SCENES[StringName(scene)]
 	change_scene_to_file(path)
 	for i in 20:
