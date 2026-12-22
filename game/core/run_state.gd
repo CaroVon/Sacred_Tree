@@ -306,7 +306,7 @@ func stuck_prune_ready(c: Pulse.Context = null) -> bool:
 
 
 ## 这次修剪是否用的是疏枝给的那次（按最后一次算）：它没有堆肥桶加成，疏枝不和堆肥桶叠加。
-func _prune_compost_extra() -> int:
+func prune_compost_extra() -> int:
 	if shed_prune and prunes <= 1:
 		return 0
 	return compost_extra()
@@ -364,7 +364,7 @@ func preview_prune(k: Vector2i) -> Dictionary:
 	Growth.remove_set(t, set)
 	var c := ctx()
 	c.tip_bonus += Growth.prune_tip_bonus(tree, set)
-	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, _prune_compost_extra()), "total": Pulse.resolve(t, c).total}
+	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, prune_compost_extra()), "total": Pulse.resolve(t, c).total}
 
 
 ## 修剪决策预览：每个现在能剪的格子一条，只给客观数据（不修改状态）。
@@ -487,7 +487,7 @@ static func _advice_better(a: Dictionary, b: Dictionary) -> bool:
 
 ## 剪掉 set 实得的养分（基础 + 堆肥桶 + 剪下时按流出折算的部分）；pr 为剪之前的脉动预览。
 func _prune_sap(set: Dictionary, pr: Pulse.Result) -> int:
-	var gain := Growth.prune_gain(tree, set, _prune_compost_extra())
+	var gain := Growth.prune_gain(tree, set, prune_compost_extra())
 	for x in set:
 		gain += mini(int(floor(int(pr.out.get(x, 0)) * tree.at(x).def().prune_out_sap)), Rules.PRUNE_OUT_SAP_CAP)
 	return gain
@@ -571,7 +571,7 @@ func prune(k: Vector2i) -> int:
 	# 先判卡死（剪之前的手牌与牌桌）
 	var live := stuck_prune_ready()
 	var set := Growth.subtree(tree, k)
-	var gain := Growth.prune_gain(tree, set, _prune_compost_extra())
+	var gain := Growth.prune_gain(tree, set, prune_compost_extra())
 	if shed_prune and prunes <= 1:
 		shed_prune = false
 	next_tip_bonus += Growth.prune_tip_bonus(tree, set)

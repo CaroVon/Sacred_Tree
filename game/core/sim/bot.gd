@@ -180,7 +180,7 @@ func _unstick(s: RunState) -> bool:
 				continue
 			var t := s.tree.copy()
 			Growth.remove_set(t, set)
-			var gain := Growth.prune_gain(s.tree, set, s.compost_extra())
+			var gain := Growth.prune_gain(s.tree, set, s.prune_compost_extra())
 			cands.append({"k": n.key, "v": _value(t, ctx) + gain})
 		if not cands.is_empty():
 			cands.sort_custom(func(x, y): return x.v > y.v)
@@ -216,7 +216,7 @@ func _replay_after_prune(s: RunState, k: Vector2i, ctx: Pulse.Context) -> Array:
 	for x in set:
 		if not s.tree.at(x).def().exhaust_on_prune:
 			cards.append(s.tree.at(x).type)
-	var gain := Growth.prune_gain(s.tree, set, s.compost_extra())
+	var gain := Growth.prune_gain(s.tree, set, s.prune_compost_extra())
 	var sap := s.sap + gain
 	Growth.remove_set(t, set)
 	var plays := s.plays
