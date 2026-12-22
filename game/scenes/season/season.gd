@@ -57,6 +57,8 @@ var b_transplant: Button
 ## 连续脉动到季末：印章旁的按钮与说明（见 AutoPulse）。
 var b_auto: Button
 var lbl_auto: Label
+## lbl_auto 的衬纸（显隐跟着它走）
+var auto_note: PrintBox
 var _auto_running := false
 ## 正在由连续脉动调用 _end_turn（其余时候连续脉动期间的结束回合输入一律忽略）。
 var _auto_step := false
@@ -385,13 +387,18 @@ func _build() -> void:
 	b_auto = _button(right, "连续脉动到季末")
 	b_auto.pressed.connect(_on_auto_pressed)
 	b_auto.visible = false
+	# 连续脉动的说明：放在右栏正常布局流里（衬纸 + 墨色字），出现时把下面的按钮往下推
+	auto_note = _panel(right)
+	auto_note.padding = 8
+	auto_note.bg = Palette.CREAM
+	auto_note.visible = false
 	lbl_auto = Label.new()
-	lbl_auto.theme_type_variation = &"SoftLabel"
+	lbl_auto.add_theme_color_override("font_color", Palette.INK)
+	lbl_auto.add_theme_font_size_override("font_size", 15)
 	lbl_auto.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	lbl_auto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_auto.custom_minimum_size = Vector2(RIGHT_W, 0)
-	lbl_auto.visible = false
-	right.add_child(lbl_auto)
+	lbl_auto.custom_minimum_size = Vector2(RIGHT_W - 2 * auto_note.padding, 0)
+	auto_note.add_child(lbl_auto)
 	b_harvest = _button(right, "提前收获　[G]")
 	b_harvest.pressed.connect(_harvest)
 	b_harvest.tooltip_text = "本季已达标时可以直接结束本季，剩余每回合折算 %d 养分。" % Rules.HARVEST_SAP_PER_TURN
@@ -1331,12 +1338,13 @@ func _refresh_auto() -> void:
 		b_auto.disabled = false
 		b_auto.text = "停止连续脉动"
 		b_auto.theme_type_variation = &""
+		auto_note.visible = false
 		return
 	var show := tut == null and AutoPulse.offered(run)
 	b_auto.visible = show
 	if not show:
 		_auto_armed = false
-		lbl_auto.visible = false
+		auto_note.visible = false
 		return
 	# 预计分只在局面变化时重算（在拷贝上模拟到季末）
 	var key := "%d|%d|%d|%d|%d|%s|%s" % [run.year, run.season, run.turn, run.score, run.sap, AutoPulse.tree_sig(run.tree), ",".join(run.hand.map(func(x): return String(x)))]
@@ -1348,14 +1356,13 @@ func _refresh_auto() -> void:
 	b_auto.text = "连续脉动到季末（预计 %s）" % AutoPulse.forecast_text(_auto_totals)
 	var exits := AutoPulse.exits(run)
 	var notes: Array[String] = []
+	# 卡死时的出口已经写在顶部提示条里，这里只放二次确认说明，不再重复
 	if _auto_armed and not exits.is_empty():
 		notes.append("再点一次就连续脉动；遇到天灾、枯萎、达标或有牌可打时会停下。")
-	elif not exits.is_empty():
-		notes.append("手牌都打不出了，但还可以：" + "、".join(exits) + "。")
 	if _auto_totals.size() > 1 and AutoPulse.same(_auto_totals):
 		notes.append("树没有变化，所以每回合得分相同。")
 	lbl_auto.text = "\n".join(notes)
-	lbl_auto.visible = not notes.is_empty()
+	auto_note.visible = not notes.is_empty()
 	b_auto.theme_type_variation = &"PrimaryButton" if exits.is_empty() or _auto_armed else &""
 
 
