@@ -39,6 +39,12 @@ var name_on_top: float = 0.0:
 		if absf(v - name_on_top) > 0.01:
 			name_on_top = v
 			queue_redraw()
+## 牌顶名字条右侧被邻牌压住的宽度（本控件坐标）；名字在剩下的区域里居中。
+var name_inset_right: float = 0.0:
+	set(v):
+		if absf(v - name_inset_right) > 0.5:
+			name_inset_right = v
+			queue_redraw()
 ## 牌下方留多高写效果说明（0 = 不写，只在悬停提示里看）。
 var desc_h: float = 0.0:
 	set(v):
@@ -278,19 +284,48 @@ func _draw() -> void:
 	if selected:
 		draw_rect(Rect2(o - Vector2(3, 3), csize + Vector2(6, 6)), Palette.GOLD, false, maxf(3.0, 4.0 * k))
 
-	# 收起时牌顶的名字条
+	# 手牌在扇形里时牌顶的名字条（牌下半截常被屏幕底边或收起挡住）
 	if name_on_top > 0.01:
-		var strip := Rect2(o.x, o.y, csize.x, 30.0 * k)
-		draw_rect(strip, Color(Palette.SHEET, 0.94 * name_on_top))
-		draw_line(strip.position + Vector2(0, strip.size.y), strip.end, Color(Palette.GOLD, name_on_top), maxf(1.0, 1.5 * k))
-		var nf := Palette.title_for(def.display_name)
-		var nfs := int(round(19.0 * k))
-		var label := def.display_name + ("  " + _value_text(def) if _value_text(def) != "" else "")
-		var nsz := nf.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs)
-		draw_string(nf, Vector2(o.x + (csize.x - nsz.x) * 0.5, o.y + 22.0 * k), label, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs,
-			Color(Palette.TERRA if disabled else Palette.INK, name_on_top))
+		_draw_name_strip(def, o, csize, k)
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+## 牌顶名字条的字号（按 W=200 的卡宽计；手牌 150 宽时约为 21 / 16 视口像素，
+## 1600×900 窗口下牌名约 17.5px）。放不下先缩数值、再缩牌名，牌名不低于 NAME_STRIP_MIN。
+const NAME_STRIP_FS := 28.0
+const NAME_STRIP_MIN := 26.0
+const NAME_STRIP_VAL := 21.0
+
+
+func _draw_name_strip(def: CardDef, o: Vector2, csize: Vector2, k: float) -> void:
+	var a := name_on_top
+	var strip := Rect2(o.x, o.y, csize.x, 36.0 * k)
+	draw_rect(strip, Color(Palette.SHEET, 0.96 * a))
+	draw_line(strip.position + Vector2(0, strip.size.y), strip.end, Color(Palette.GOLD, a), maxf(1.0, 1.5 * k))
+	var nf := Palette.title_for(def.display_name)
+	var vf := Palette.numeric()
+	var vtext := _value_text(def)
+	var avail := csize.x - name_inset_right - 12.0 * k
+	var gap := 7.0 * k
+	var nfs := int(round(NAME_STRIP_FS * k))
+	var vfs := int(round(NAME_STRIP_VAL * k))
+	var nw := nf.get_string_size(def.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs).x
+	var vw := 0.0 if vtext == "" else vf.get_string_size(vtext, HORIZONTAL_ALIGNMENT_LEFT, -1, vfs).x
+	if nw + gap + vw > avail and nfs > int(round(NAME_STRIP_MIN * k)):
+		nfs = int(round(NAME_STRIP_MIN * k))
+		nw = nf.get_string_size(def.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs).x
+	if vtext != "" and nw + gap + vw > avail:
+		vtext = ""   # 实在放不下就只写牌名，数值悬停看
+		vw = 0.0
+	var total := nw + (gap + vw if vtext != "" else 0.0)
+	var x0 := o.x + 6.0 * k + maxf(0.0, (avail - total) * 0.5)
+	var base_y := o.y + 27.0 * k
+	draw_string(nf, Vector2(x0, base_y), def.display_name, HORIZONTAL_ALIGNMENT_LEFT, -1, nfs,
+		Color(Palette.TERRA if disabled else Palette.INK, a))
+	if vtext != "":
+		draw_string(vf, Vector2(x0 + nw + gap, base_y), vtext, HORIZONTAL_ALIGNMENT_LEFT, -1, vfs,
+			Color(Palette.card_color(def.color_key).darkened(0.25), a))
 
 
 ## 效果说明的字号：先用大号，放不下缩一档；再放不下就在末尾省略（悬停看全文）。
