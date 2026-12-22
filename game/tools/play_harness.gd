@@ -54,7 +54,7 @@ func _initialize() -> void:
 		execute(opts[pick])
 	_emit("END", {"won": s.phase == RunState.Phase.WON, "lost": s.phase == RunState.Phase.LOST,
 		"quit": quit_early, "year": s.year, "season": s.season, "score": s.score,
-		"loss_reason": s.loss_reason, "steps": steps, "events": _new_log(), "history": s.history})
+		"loss_reason": s.loss_reason, "stuck_total": s.stuck_total, "steps": steps, "events": _new_log(), "history": s.history})
 	quit()
 
 
@@ -247,8 +247,9 @@ func _prunes() -> Array:
 		cands.append({"k": n.key, "p": p})
 	cands.sort_custom(func(x, y): return int(x.p.total) + int(x.p.gain) > int(y.p.total) + int(y.p.gain))
 	var out: Array = []
+	var when := "树长满了：剪下的牌本回合就能再打（每回合 1 次）" if s.stuck_prune_ready() else "下回合可再打"
 	for c in cands.slice(0, TOP_PRUNES):
-		out.append({"text": "修剪%s「%s」（共 %d 张回手牌，+%d 养分，脉动变为 %d）" % [_pos(c.k), Cards.get_def(s.tree.at(c.k).type).display_name, int(c.p.count), int(c.p.gain), int(c.p.total)],
+		out.append({"text": "修剪%s「%s」（共 %d 张回手牌，%s，+%d 养分，脉动变为 %d）" % [_pos(c.k), Cards.get_def(s.tree.at(c.k).type).display_name, int(c.p.count), when, int(c.p.gain), int(c.p.total)],
 			"do": "prune", "k": c.k})
 	return out
 

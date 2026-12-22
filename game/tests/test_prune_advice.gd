@@ -66,10 +66,13 @@ func test_prune_advice_fields() -> void:
 
 
 func test_prune_advice_pick_caps_playable_then_loss() -> void:
-	# 下回合最多打 3 张：整段（4 张能打）与落叶（3 张）都能打满，于是比 loss，落叶胜出
+	# 下回合最多打 3 张：四条都能打满；再比剪后能否长出分叉——牌桌边上的 (2,-2) 腾出的芽点长不出分叉，排最后；
+	# 其余比 loss，落叶胜出
 	var s := _stuck_run()
-	var keys := s.prune_advice().map(func(a): return a.k)
-	check_eq(keys, [Hex.DIRS[5], Hex.DIRS[3], Vector2i(2, -2), Hex.DIRS[1]])
+	var adv := s.prune_advice()
+	var keys := adv.map(func(a): return a.k)
+	check_eq(keys, [Hex.DIRS[5], Hex.DIRS[3], Hex.DIRS[1], Vector2i(2, -2)])
+	check_eq(adv.map(func(a): return a.fork_room), [true, true, true, false])
 
 
 func test_prune_advice_pick_prefers_playable() -> void:

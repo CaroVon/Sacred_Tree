@@ -34,6 +34,8 @@ var focus: StringName = &""
 
 ## 每回合最多尝试几次「剪枝 / 重抽」来解套（养分很多时防止无限重抽）。
 const MAX_UNSTICK := 3
+## 卡死修剪时试演几段候选（按普通修剪的估值取前几名）。
+const LIVE_PRUNE_TRIALS := 5
 
 ## 卡池最高稀有度（1 = 禁用传说，用来量化传说的贡献）。
 var max_rarity: int = 2
@@ -103,6 +105,9 @@ func play_turn(s: RunState) -> void:
 	while s.plays > 0 and s.phase == RunState.Phase.PLAY:
 		var best := _best_placement(s)
 		if best.is_empty():
+			# 手里没牌不算卡住（hand_stuck 为假）：这时修剪剪下的牌要等下回合，只会让下回合起手卡住
+			if policy == Policy.PLANNER and not s.hand_stuck():
+				return
 			unsticks += 1
 			if policy == Policy.PLANNER and unsticks <= MAX_UNSTICK and _unstick(s):
 				continue
@@ -159,11 +164,12 @@ static func free_ports(t: TreeModel, ctx: Pulse.Context) -> int:
 
 ## 卡住时：先试修剪（剪掉不超过 3 张、损失最小的一段），否则花养分重抽；
 ## 都不行时用「疏枝」弃掉偏好最低的一张手牌（换 1 养分和 1 次修剪，下一轮解套再用这次修剪）。
+## 卡死修剪（剪下的牌本回合就能再打）可用时：取估值最高的几段，按「剪完把本回合剩下的出牌次数打完」
+## 试演一遍，优先能把出牌次数用完（不再卡住）的，其次试演后的估值高的。
 func _unstick(s: RunState) -> bool:
 	if s.can_prune():
 		var ctx := s.ctx()
-		var best_k := Vector2i.ZERO
-		var best_v := -INF
+		var cands: Array = []
 		for n: TreeNode in s.tree.nodes.values():
 			if n.is_seed():
 				continue
@@ -172,11 +178,18 @@ func _unstick(s: RunState) -> bool:
 				continue
 			var t := s.tree.copy()
 			Growth.remove_set(t, set)
-			var v := _value(t, ctx) + Growth.prune_gain(s.tree, set, s.compost_extra())
-			if v > best_v:
-				best_v = v
-				best_k = n.key
-		if best_v > -INF:
+			var gain := Growth.prune_gain(s.tree, set, s.compost_extra())
+			cands.append({"k": n.key, "v": _value(t, ctx) + gain})
+		if not cands.is_empty():
+			cands.sort_custom(func(x, y): return x.v > y.v)
+			var best_k: Vector2i = cands[0].k
+			if s.stuck_prune_ready():
+				var best_r: Array = []
+				for c in cands.slice(0, LIVE_PRUNE_TRIALS):
+					var r := _replay_after_prune(s, c.k, ctx)
+					if best_r.is_empty() or r[0] > best_r[0] or (r[0] == best_r[0] and r[1] > best_r[1]):
+						best_r = r
+						best_k = c.k
 			return s.prune(best_k) >= 0
 	if s.can_redraw():
 		return s.redraw()
@@ -187,6 +200,52 @@ func _unstick(s: RunState) -> bool:
 				worst = i
 		return s.shed(worst)
 	return false
+
+
+## 在树的副本上试演：剪掉 k，剪下的牌回到手里（本回合可打），按放置估值贪心打完剩下的出牌次数。
+## 返回 [出牌次数是否用完或手牌打空（1/0）, 试演结束时的估值 + 修剪养分]。
+func _replay_after_prune(s: RunState, k: Vector2i, ctx: Pulse.Context) -> Array:
+	var set := Growth.subtree(s.tree, k)
+	var t := s.tree.copy()
+	var cards: Array[StringName] = []
+	for i in s.hand.size():
+		if not s.is_fresh(i):
+			cards.append(s.hand[i])
+	for x in set:
+		if not s.tree.at(x).def().exhaust_on_prune:
+			cards.append(s.tree.at(x).type)
+	var gain := Growth.prune_gain(s.tree, set, s.compost_extra())
+	var sap := s.sap + gain
+	Growth.remove_set(t, set)
+	var plays := s.plays
+	while plays > 0 and not cards.is_empty():
+		var best_v := -INF
+		var best_i := -1
+		var best_k := Vector2i.ZERO
+		var best_tg: Growth.Target = null
+		var seen := {}
+		for i in cards.size():
+			var type := cards[i]
+			if seen.has(type) or Cards.get_def(type).play_cost > sap:
+				continue
+			seen[type] = true
+			var tg := Growth.targets_for(t, type, ctx)
+			for c in tg:
+				var t2 := t.copy()
+				Growth.place(t2, type, c, tg[c])
+				var v := _value(t2, ctx)
+				if v > best_v:
+					best_v = v
+					best_i = i
+					best_k = c
+					best_tg = tg[c]
+		if best_i < 0:
+			break
+		sap -= Cards.get_def(cards[best_i]).play_cost
+		Growth.place(t, cards[best_i], best_k, best_tg)
+		cards.remove_at(best_i)
+		plays -= 1
+	return [1 if plays == 0 or cards.is_empty() else 0, _value(t, ctx) + gain]
 
 
 # ---------- 季间选择 ----------

@@ -25,7 +25,7 @@ var tree: TreeModel
 var deck: Array[StringName] = []
 var discard: Array[StringName] = []
 var hand: Array[StringName] = []
-## 与 hand 平行：为真表示这张牌是本回合剪下/退回的，下回合才能打出。
+## 与 hand 平行：为真表示这张牌是本回合剪下/退回的，下回合才能打出（卡死时的修剪例外，见 stuck_prune_ready()）。
 var hand_fresh: Array[bool] = []
 ## 燃尽的牌：本季移出，季初回到牌组。
 var exhausted: Array[StringName] = []
@@ -81,6 +81,8 @@ var stuck_turns: int = 0
 ## 疏枝（卡死时的出口）：本季是否已用过；本回合是否还留着疏枝给的那次修剪（它没有堆肥桶加成）。
 var shed_used: bool = false
 var shed_prune: bool = false
+## 卡死修剪：本回合是否已用过「卡死时剪下的牌本回合可再打」（每回合限 1 次）。
+var stuck_prune_used: bool = false
 ## 本局累计无牌可打的回合数（复盘用）与上一季的超额档位（界面显示）。
 var stuck_total: int = 0
 var last_overkill: int = 0
@@ -276,6 +278,14 @@ func shed(i: int) -> bool:
 	return true
 
 
+## 卡死修剪：手牌全部打不出时（与疏枝同口径：hand_stuck()）的这次修剪，剪下的牌不标「刚剪下」，
+## 本回合就能重新打出；每回合限 1 次（防止故意封死芽点白拿一次重排）。原型规则下不生效。
+func stuck_prune_ready(c: Pulse.Context = null) -> bool:
+	if c == null:
+		c = ctx()
+	return c.relief and not stuck_prune_used and hand_stuck()
+
+
 ## 这次修剪是否用的是疏枝给的那次（按最后一次算）：它没有堆肥桶加成，疏枝不和堆肥桶叠加。
 func _prune_compost_extra() -> int:
 	if shed_prune and prunes <= 1:
@@ -342,9 +352,10 @@ func preview_prune(k: Vector2i) -> Dictionary:
 ## 每条：{k 格子, count 剪掉张数, before/after 下次脉动 A→B, loss = before − after（负数表示剪了反而涨）,
 ##        gain 得到的养分（与 prune() 实得一致）, buds_before/buds_after 空芽点, buds_freed = after − before,
 ##        playable_next 下回合手里能打出的张数（现有手牌 + 剪下回手的牌，按剪后的牌桌和剪后的养分算；不含新抽的牌）,
-##        plays_next 下回合的出牌次数}。
-## 排序（公开的推荐公式）：min(playable_next, plays_next) 多的在前（能打满就不再多算）→ loss 小的在前
-##   → gain 多的在前 → 坐标 (x, y) 小的在前。
+##        plays_next 下回合的出牌次数, live 剪下的牌本回合就能再打（卡死修剪，见 stuck_prune_ready()）,
+##        fork_room 剪后能长出分叉（某个空芽点放一张「分叉」，两个芽点都有地方长：治直链不留分叉）}。
+## 排序（公开的推荐公式）：min(playable_next, plays_next) 多的在前（能打满就不再多算）→ 能长出分叉的在前
+##   → loss 小的在前 → gain 多的在前 → 坐标 (x, y) 小的在前。
 ## 第一条就是推荐格。不能剪时返回空数组。
 func prune_advice() -> Array:
 	var out: Array = []
@@ -355,6 +366,8 @@ func prune_advice() -> Array:
 	var pr := preview()
 	var buds_before := free_buds()
 	var plays_next := Rules.plays_per_turn(season)
+	var live := stuck_prune_ready(c)
+	var fork_def := Cards.get_def(&"fork")
 	for n: TreeNode in tree.nodes.values():
 		if n.is_seed():
 			continue
@@ -384,7 +397,8 @@ func prune_advice() -> Array:
 		var buds_after := _grow_cells(t, Cards.get_def(&"stem"), c2).size()
 		out.append({"k": n.key, "count": set.size(), "before": before, "after": after, "loss": before - after,
 			"gain": gain, "buds_before": buds_before, "buds_after": buds_after,
-			"buds_freed": buds_after - buds_before, "playable_next": playable, "plays_next": plays_next})
+			"buds_freed": buds_after - buds_before, "playable_next": playable, "plays_next": plays_next,
+			"live": live, "fork_room": _fork_room(t, fork_def, c2)})
 	out.sort_custom(_advice_better)
 	return out
 
@@ -419,11 +433,30 @@ static func _grow_cells(t: TreeModel, d: CardDef, c: Pulse.Context) -> Dictionar
 	return out
 
 
+## 树 t 上是否有空芽点能放下 fork_def（分叉），并且它的芽点至少有 2 个指向能长牌的空格。
+static func _fork_room(t: TreeModel, fork_def: CardDef, c: Pulse.Context) -> bool:
+	for n: TreeNode in t.nodes.values():
+		for dir in Growth.ports_of(n, c):
+			var cell: Vector2i = n.key + Hex.DIRS[dir]
+			if not Growth.can_grow_on(t, cell):
+				continue
+			var room := 0
+			for p in fork_def.ports:
+				var nb: Vector2i = cell + Hex.DIRS[(dir + p + 6) % 6]
+				if Growth.can_grow_on(t, nb):
+					room += 1
+			if room >= 2:
+				return true
+	return false
+
+
 static func _advice_better(a: Dictionary, b: Dictionary) -> bool:
 	var pa := mini(a.playable_next, a.plays_next)
 	var pb := mini(b.playable_next, b.plays_next)
 	if pa != pb:
 		return pa > pb
+	if a.fork_room != b.fork_room:
+		return a.fork_room
 	if a.loss != b.loss:
 		return a.loss < b.loss
 	if a.gain != b.gain:
@@ -511,10 +544,13 @@ func place(i: int, k: Vector2i) -> bool:
 
 
 ## 剪掉一张牌和它后面的所有枝，返回得到的养分；失败返回 -1。
-## 剪下的牌直接回到手牌（下回合才能打出），燃尽的牌本季移出；超过手牌上限则进入弃牌阶段。
+## 剪下的牌直接回到手牌（下回合才能打出；卡死时的修剪本回合就能再打，每回合 1 次），
+## 燃尽的牌本季移出；超过手牌上限则进入弃牌阶段。
 func prune(k: Vector2i) -> int:
 	if not can_prune() or k == TreeModel.SEED_KEY or not tree.has(k):
 		return -1
+	# 先判卡死（剪之前的手牌与牌桌）
+	var live := stuck_prune_ready()
 	var set := Growth.subtree(tree, k)
 	var gain := Growth.prune_gain(tree, set, _prune_compost_extra())
 	if shed_prune and prunes <= 1:
@@ -530,10 +566,14 @@ func prune(k: Vector2i) -> int:
 		var got := release_seals(release_x)
 		if got > 0:
 			add_log("解印：立即释放封存 %d" % got)
-	_remove_to_hand(set)
+	_remove_to_hand(set, live)
 	sap += gain
 	prunes -= 1
-	add_log("修剪 %d 张，得 %d 养分；剪下的牌回到手牌（下回合可用）" % [set.size(), gain])
+	if live:
+		stuck_prune_used = true
+		add_log("修剪 %d 张，得 %d 养分；树长满时剪下的牌本回合就能再打" % [set.size(), gain])
+	else:
+		add_log("修剪 %d 张，得 %d 养分；剪下的牌回到手牌（下回合可用）" % [set.size(), gain])
 	_check_overflow()
 	changed.emit()
 	return gain
@@ -658,6 +698,7 @@ func _reset_turn() -> void:
 	prunes = prunes_per_turn()
 	transplants = Rules.TRANSPLANTS + (1 if has_relic(&"cart") else 0)
 	shed_prune = false
+	stuck_prune_used = false
 
 
 # ---------- 冬季与天灾 ----------
@@ -896,13 +937,14 @@ func _burn(set: Dictionary) -> void:
 	sap += mint * set.size()
 
 
-## 离开牌桌的牌回到手牌（标记为下回合可用；牌桌上有凤凰羽时当回合可用）；燃尽的牌本季移出。
-func _remove_to_hand(set: Dictionary) -> void:
+## 离开牌桌的牌回到手牌（标记为下回合可用；牌桌上有凤凰羽、或 live 为真（卡死修剪）时当回合可用）；
+## 燃尽的牌本季移出。
+func _remove_to_hand(set: Dictionary, live: bool = false) -> void:
 	var list: Array[TreeNode] = []
 	for x in set:
 		list.append(tree.at(x))
 	list.sort_custom(func(a: TreeNode, b: TreeNode): return a.order < b.order)
-	var fresh := not phoenix_on_board()
+	var fresh := not live and not phoenix_on_board()
 	_burn(set)
 	for n in list:
 		if n.def().exhaust_on_prune:
@@ -1620,7 +1662,8 @@ func to_dict() -> Dictionary:
 		"calamity_removed": calamity_removed, "calamity_hand_bonus": calamity_hand_bonus,
 		"history": history.duplicate(true), "best_pulse": best_pulse.duplicate(), "best_tip": best_tip.duplicate(),
 		"stuck_turns": stuck_turns, "stuck_total": stuck_total,
-		"shed_used": shed_used, "shed_prune": shed_prune, "loss_reason": loss_reason,
+		"shed_used": shed_used, "shed_prune": shed_prune, "stuck_prune_used": stuck_prune_used,
+		"loss_reason": loss_reason,
 		"log": log_lines.duplicate(),
 	}
 
@@ -1664,6 +1707,7 @@ static func from_dict(d: Dictionary) -> RunState:
 	s.stuck_total = int(d.get("stuck_total", 0))
 	s.shed_used = bool(d.get("shed_used", false))
 	s.shed_prune = bool(d.get("shed_prune", false))
+	s.stuck_prune_used = bool(d.get("stuck_prune_used", false))
 	s.loss_reason = String(d.get("loss_reason", ""))
 	s.seen_calamities = _ids(d.seen_calamities)
 	s.market_cards = _ids(d.market_cards)
