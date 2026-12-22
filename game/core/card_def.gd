@@ -171,6 +171,8 @@ const CATEGORY_NAMES := ["传导", "分枝", "末端", "相邻", "嫁接", "时�
 @export var partner_cap: int = 99
 ## 万象镜：没有对称牌的末梢在对面映出幻影，额外计入收获 ×x；每三个幻影算一对对称。
 @export var phantom_mirror: float = 0.0
+## 复利（封金匣）：牌桌上有它时，所有封存释放 ×(1 + Rules.COMPOUND_PER_SAP × min(养分, Rules.COMPOUND_SAP_CAP))。
+@export var compound: bool = false
 
 const FAMILY_NAMES := {
 	&"wood": "木", &"gear": "齿轮", &"forge": "熔炉", &"star": "星辰",

@@ -90,6 +90,8 @@ class Context:
 	var mirror_extra: float = 0.0
 	## 卡死时的出口（疏枝）是否可用；原型模式关闭。不影响计分。
 	var relief: bool = true
+	## 复利（封金匣）是否生效；原型模式关闭。由 RunState 结算封存释放时读取。
+	var compound: bool = true
 	## 为真时记录每一步算式（界面解释用；平衡模拟保持关闭）。
 	var explain: bool = false
 
@@ -109,6 +111,7 @@ class Context:
 		c.patterns = false
 		c.resonance = false
 		c.relief = false
+		c.compound = false
 		return c
 
 

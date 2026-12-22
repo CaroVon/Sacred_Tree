@@ -8,11 +8,16 @@ Effect：NONE 0 / ADD 1 / ADD_DEPTH 2 / MUL 3 / SUB_CLAMP 4 / GRAFT 5
 Category：CONDUCT 0 / BRANCH 1 / END 2 / AURA 3 / GRAFT 4 / TIME 5 / PRUNE 6
 """
 import os
+import sys
 
 OUT = os.path.join(os.path.dirname(__file__), '..', '..', 'data', 'cards')
 
 NONE, ADD, ADD_DEPTH, MUL, SUB, GRAFT = range(6)
 CONDUCT, BRANCH, END, AURA, GRAFTC, TIME, PRUNE = range(7)
+
+# 传说「复利」（封金匣）的数值，必须与 core/rules.gd 的 COMPOUND_PER_SAP / COMPOUND_SAP_CAP 一致（test_legends 会检查描述）。
+COMPOUND_PER_SAP = 0.1
+COMPOUND_SAP_CAP = 20
 
 CARDS = [
     # ---------------- 齿轮：联动 / 集群 ----------------
@@ -215,9 +220,10 @@ CARDS = [
     dict(id='bridge_mirrorforge', name='镜炉', family=['mirror', 'forge'], kw=['fuel', 'mirror'], rarity=2, price=6,
          category=CONDUCT, ports=[0], effect=MUL, value=1, heat_mul=0.1, mirror_same_mult=2,
          desc='×(1 + 0.1×火候)；对称位置也是镜炉时再 ×2'),
-    dict(id='bridge_sealcoin', name='封金匣', family=['seal', 'coin'], kw=['store', 'sap'], rarity=1, price=4,
-         category=END, ports=[], effect=ADD, value=2, seal_self=True, pulse_sap=1,
-         desc='+2，末端；自己的收获封存，季末释放；每次脉动得 1 养分'),
+    dict(id='bridge_sealcoin', name='封金匣', family=['seal', 'coin'], kw=['store', 'sap'], rarity=2, price=6,
+         category=END, ports=[], effect=ADD, value=2, seal_self=True, pulse_sap=1, compound=True,
+         desc='+{value}，末端；自己的收获封存，季末释放；每次脉动得 {pulse_sap} 养分；'
+              '复利：只要它在牌桌上，所有封存释放 ×(1 + {compound_per_sap}×养分)，养分最多算 {compound_sap_cap}（最多 ×{compound_max}）'),
 ]
 
 COLOR = {'wood': 'gold', 'gear': 'steel', 'forge': 'ember', 'star': 'astral', 'coin': 'coin', 'mirror': 'mirror', 'seal': 'seal'}
@@ -231,7 +237,7 @@ SIMPLE = ['adj_family_add', 'adj_family_mul', 'family_count_mul', 'heat_mul', 'b
           'release_on_prune', 'seal_feed', 'sap_on_burn', 'partner_per', 'phantom_mirror', 'link_all_cap', 'partner_cap']
 BOOLS = ['copy_max_neighbor', 'graft_count_mul', 'burn_adjacent', 'innate_tough', 'graft_sum', 'exhaust_on_prune',
          'turn_mul', 'season_mul', 'relic_mul', 'mirror_tip', 'wild', 'seal_adjacent', 'seal_self', 'aura_tough',
-         'heat_on_burn_turn', 'burn_fresh', 'retro', 'link_all']
+         'heat_on_burn_turn', 'burn_fresh', 'retro', 'link_all', 'compound']
 
 
 def fmt(v):
@@ -259,6 +265,9 @@ def fill_desc(c):
     vals.setdefault('seal_rate', num(0.5))
     vals['tip_mul'] = num(1 + float(c.get('aura_tip_mul', 0)))
     vals['mature_max'] = num(float(c.get('value', 0)) + float(c.get('mature_cap', 0)))
+    vals['compound_per_sap'] = num(COMPOUND_PER_SAP)
+    vals['compound_sap_cap'] = num(COMPOUND_SAP_CAP)
+    vals['compound_max'] = num(1 + COMPOUND_PER_SAP * COMPOUND_SAP_CAP)
     return c['desc'].format(**vals)
 
 
@@ -294,6 +303,16 @@ def write(c):
 
 
 if __name__ == '__main__':
+    # --only id1,id2：只重写这几张（有些 .tres 曾被手改而没同步回本表，全量重跑会把它们回滚，见 docs/cycles/backlog.md）
+    only = None
+    if '--only' in sys.argv:
+        only = set(sys.argv[sys.argv.index('--only') + 1].split(','))
+        unknown = only - {c['id'] for c in CARDS}
+        if unknown:
+            sys.exit('unknown card id: %s' % ', '.join(sorted(unknown)))
+    n = 0
     for c in CARDS:
-        write(c)
-    print('wrote', len(CARDS), 'cards')
+        if only is None or c['id'] in only:
+            write(c)
+            n += 1
+    print('wrote', n, 'cards')
