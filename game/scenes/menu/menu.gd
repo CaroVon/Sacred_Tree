@@ -239,7 +239,7 @@ func _pick_starter() -> void:
 		b.add_child(v)
 		var art := ArtView.new()
 		art.mode = 1
-		art.art_id = StringName("relic_cut_" + String(st.relic)) if st.relic != &"" and CardArt.has(StringName("relic_cut_" + String(st.relic))) else &"tree"
+		art.art_id = CardArt.relic_art(st.relic) if st.relic != &"" and CardArt.has(CardArt.relic_art(st.relic)) else &"tree"
 		art.custom_minimum_size = Vector2(0, 90)
 		v.add_child(art)
 		var n := Label.new()
@@ -255,6 +255,9 @@ func _pick_starter() -> void:
 		v.add_child(fam)
 		var d := Label.new()
 		d.text = st.desc if open else "未解锁：" + Game.profile.unlock_hint_starter(id)
+		var fam_note := locked_family_note(st.families, func(f): return f == &"wood" or Game.profile.has_family(f))
+		if open and fam_note != "":
+			d.text += "\n" + fam_note
 		d.theme_type_variation = &"SoftLabel"
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		d.add_theme_font_size_override("font_size", 15)
@@ -307,3 +310,16 @@ func _btn(parent: Node, text: String, primary: bool) -> Button:
 		b.theme_type_variation = &"PrimaryButton"
 	parent.add_child(b)
 	return b
+
+
+## 启程者卡片：流派还没解锁时说明白——起手牌组里自带的牌照常能用，只是选牌和集市里还不会出现。
+## 全部已解锁时返回空串。
+static func locked_family_note(families: Array, unlocked: Callable) -> String:
+	var names: Array[String] = []
+	for f in families:
+		if not unlocked.call(f):
+			names.append(CardDef.FAMILY_NAMES.get(f, String(f)))
+	if names.is_empty():
+		return ""
+	var n := "、".join(names)
+	return "（%s未解锁：起手自带的%s牌照常能用，但选牌和集市里还不会出现%s牌。）" % [n, n, n]

@@ -403,8 +403,7 @@ func _relic_offer(i: int) -> Button:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(row)
 	var art := ArtView.new()
-	var cut := StringName("relic_cut_" + String(rid))
-	art.art_id = cut if CardArt.has(cut) else rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.custom_minimum_size = Vector2(80, 80)
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER

@@ -33,6 +33,22 @@ static func has(id: StringName) -> bool:
 	return texture(id) != null
 
 
+## 器物图标的 art_id：抠图版 relic_cut_<id> → 原图 <id> → 所属流派徽记（relic_cut_badge_<流派>）兜底。
+## 新器物还没生图时，至少显示流派徽记，而不是空白占位。
+static func relic_art(rid: StringName) -> StringName:
+	var cut := StringName("relic_cut_" + String(rid))
+	if has(cut):
+		return cut
+	if has(rid):
+		return rid
+	var r := Cards.relic(rid)
+	if r != null and r.family != &"":
+		var badge := StringName("relic_cut_badge_" + String(r.family))
+		if has(badge):
+			return badge
+	return rid
+
+
 ## 画一版图：裁切填满 rect（cover），像贴上去的一小幅印刷品。
 static func draw_plate(ci: CanvasItem, id: StringName, rect: Rect2) -> void:
 	var tex := texture(id)

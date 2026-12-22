@@ -118,8 +118,7 @@ func _make_slot(rid: StringName, index: int) -> Control:
 		slot.tooltip_text = "空槽：在集市购买器物，或在天灾季后选择器物"
 		return slot
 	var r := Cards.relic(rid)
-	var cut := StringName("relic_cut_" + String(rid))
-	art.art_id = cut if CardArt.has(cut) else rid
+	art.art_id = CardArt.relic_art(rid)
 	var tip := "%s：%s" % [r.display_name, r.desc]
 	if sell_mode and sell_price.is_valid():
 		tip += "\n右键出售（+%d 养分）" % int(sell_price.call(rid))
