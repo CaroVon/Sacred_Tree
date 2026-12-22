@@ -183,6 +183,25 @@ func explained(t: TreeModel = null) -> Pulse.Result:
 	return Pulse.resolve(t if t else tree, c)
 
 
+## 打出第 i 张手牌之后的计分上下文：和 place() 一样先扣掉出牌费（养分会影响 sap_add / sap_mul / pulse_cost 的牌）。
+## 放牌预览都用它，这样「下次脉动 A → B」里的 B 就是放下后右栏「下次脉动预计」和结束回合实得的分数。
+func ctx_after_play(i: int) -> Pulse.Context:
+	var c := ctx()
+	if i >= 0 and i < hand.size():
+		c.sap = sap - Cards.get_def(hand[i]).play_cost
+	return c
+
+
+## 放下第 i 张手牌到 k 之后的带算式预览（界面解释用）；不能放返回 null。
+func explained_place(i: int, k: Vector2i) -> Pulse.Result:
+	var t := tree_after_place(i, k)
+	if t == null:
+		return null
+	var c := ctx_after_play(i)
+	c.explain = true
+	return Pulse.resolve(t, c)
+
+
 ## 放下第 i 张手牌到 k 之后的树（不修改当前状态）；不能放返回 null。
 func tree_after_place(i: int, k: Vector2i) -> TreeModel:
 	var info: Growth.Target = targets_for_hand(i).get(k)
@@ -326,14 +345,14 @@ func tree_after_transplant(k: Vector2i, to: Vector2i) -> TreeModel:
 	return t
 
 
-## 假装放下第 i 张手牌，返回下次脉动的总分；不能放返回 -1。
+## 假装放下第 i 张手牌，返回下次脉动的总分（已扣出牌费，与放下后的 preview().total 一致）；不能放返回 -1。
 func preview_place(i: int, k: Vector2i) -> int:
 	var info: Growth.Target = targets_for_hand(i).get(k)
 	if info == null:
 		return -1
 	var t := tree.copy()
 	Growth.place(t, hand[i], k, info)
-	return Pulse.resolve(t, ctx()).total
+	return Pulse.resolve(t, ctx_after_play(i)).total
 
 
 ## 返回 {count, gain, total}；不能剪返回空字典。

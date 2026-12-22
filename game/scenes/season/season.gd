@@ -920,13 +920,24 @@ func _place(c: Vector2i) -> void:
 		_after_place_fx(c, res0, total0)
 
 
-## 放牌后的反馈：下次脉动预计的增减浮字；某个流派的共鸣升了一层时，横幅 + 和弦 + 该流派的牌一起亮。
+## 「下次脉动」变化的统一写法：总分在前，差值标 +N / −N。放牌悬停、放牌后的浮字都用它，
+## 和右栏「下次脉动预计」是同一个数（RunState.preview_place == 放下后的 preview().total）。
+## with_before：带上原来的分数（「44 → 52（+8）」）；否则只写新总分（「52（+8）」）。
+static func pulse_change_text(before: int, after: int, with_before: bool = true) -> String:
+	var d := after - before
+	var ds := "±0" if d == 0 else (("+%s" if d > 0 else "−%s") % Pulse.big(absi(d)))
+	if with_before:
+		return "%s → %s（%s）" % [Pulse.big(before), Pulse.big(after), ds]
+	return "%s（%s）" % [Pulse.big(after), ds]
+
+
+## 放牌后的反馈：浮字「下次脉动 52（+8）」；某个流派的共鸣升了一层时，横幅 + 和弦 + 该流派的牌一起亮。
 func _after_place_fx(c: Vector2i, res0: Dictionary, total0: int) -> void:
 	var pv := run.preview()
 	var d := pv.total - total0
 	if d != 0:
 		var at := board.global_position + board.center_of(c) + Vector2(0, -board.hex_size * 1.3)
-		_float_label(("预计 +%s" if d > 0 else "预计 −%s") % Pulse.big(absi(d)), at,
+		_float_label("下次脉动 " + pulse_change_text(total0, pv.total, false), at,
 			Palette.GOLD.lightened(0.35) if d > 0 else Palette.TERRA.lightened(0.2), 26, 40.0, 1.1)
 	for f in pv.resonance:
 		var tier: int = pv.resonance[f]
@@ -1055,7 +1066,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 		return
 	board.ghost_type = run.hand[sel]
 	var before := board.pulse
-	var after := run.explained(after_tree)
+	var after := run.explained_place(sel, c)  # 已扣出牌费：B 就是放下后「下次脉动预计」显示的数
 	var gained: Array[String] = []
 	var lost: Array[String] = []
 	var d := {}
@@ -1087,7 +1098,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	var buds := "空芽点 %d → %d" % [buds_now, buds_after]
 	var seal := buds_after == 0 and run.hand.size() > 1
 	board.ghost_alert = seal
-	var text := "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
+	var text := "放在这里：下次脉动 %s%s。%s" % [pulse_change_text(now, after.total), mult, "；".join(parts)]
 	if seal:
 		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或疏枝。%s" % [buds, text]
 	else:
@@ -1355,6 +1366,28 @@ func _end_turn() -> void:
 		RunState.Phase.REWARD, RunState.Phase.RELIC, RunState.Phase.WON:
 			Game.sfx(&"win")
 	_show_phase_modal()
+	_new_turn_pulse_note(res.total)
+
+
+## 新回合开头：脉动后末梢成熟、养分和回合加成变了，「下次脉动预计」和刚结算的分数不同——
+## 在右栏数字旁飘一句、提示条写一句，标清这是回合之间的变化，不是放牌预览算错了。
+func _new_turn_pulse_note(last_total: int) -> void:
+	if run.phase != RunState.Phase.PLAY or not is_inside_tree():
+		return
+	var now := run.preview().total
+	if now == last_total:
+		return
+	var txt := new_turn_text(last_total, now)
+	if tut == null and hint_level != HintLevel.WARN:  # 不盖掉新手指导和卡死之类的警告
+		_set_hint(txt + "：末梢成熟、养分和回合加成变化后重新算的。")
+	# 飘在「下次脉动预计」框的上沿外面，不压住框里的字
+	var plaque := (lbl_pulse.get_parent().get_parent() as Control).get_global_rect()
+	_float_label(txt, Vector2(plaque.get_center().x, plaque.position.y - 18.0),
+		Palette.GOLD.lightened(0.35) if now > last_total else Palette.TERRA.lightened(0.2), 20, 22.0, 1.8)
+
+
+static func new_turn_text(last_total: int, now: int) -> String:
+	return "新回合 · 下次脉动 " + pulse_change_text(last_total, now)
 
 
 # ---------- 连续脉动到季末 ----------

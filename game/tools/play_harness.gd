@@ -164,7 +164,7 @@ func options() -> Array:
 			if s.can_shed():
 				for i in s.hand.size():
 					out.append({"text": "疏枝（每季限 1 次）：弃掉%s，+%d 养分，本回合多 1 次修剪" % [Cards.get_def(s.hand[i]).display_name, Rules.SHED_SAP], "do": "shed", "i": i})
-			out.append({"text": "结束回合（脉动，预计 +%d）" % s.preview().total, "do": "end_turn"})
+			out.append({"text": end_turn_text(s), "do": "end_turn"})
 		RunState.Phase.DISCARD:
 			for i in s.hand.size():
 				out.append({"text": "手牌超出上限，弃掉：%s" % Cards.get_def(s.hand[i]).display_name, "do": "discard", "i": i})
@@ -210,6 +210,35 @@ func options() -> Array:
 	return out
 
 
+## 「下次脉动」变化：总分在前，差值标 +N（与 season.gd 的 pulse_change_text 同一写法）。
+static func pulse_change_text(before: int, after: int) -> String:
+	var d := after - before
+	return "%d→%d（%s）" % [before, after, "±0" if d == 0 else ("%+d" % d)]
+
+
+## 结束回合选项：写明这次脉动的分数就是「下次脉动」那个数，以及它会让本季累计从多少变成多少。
+## 季内还有下一回合时，再写出下一回合开头（不出牌）的下次脉动：脉动后末梢成熟、养分和回合加成变化，
+## 分数会和这次不同——这是放牌预览「A→B」之后又看到更大的数的来源，标出来免得对不上。
+static func end_turn_text(st: RunState) -> String:
+	var p := st.preview().total
+	var txt := "结束回合（脉动：本次得 %d 分，就是 next_pulse；本季累计 %d→%d" % [p, st.score, mini(st.score + p, Pulse.SCORE_CAP)]
+	var nxt := next_turn_pulse(st)
+	if nxt >= 0:
+		txt += "；脉动后树会成熟，下回合开头的下次脉动 %s" % pulse_change_text(p, nxt)
+	return txt + "）"
+
+
+## 结束这一回合后、下一回合开头（还没出牌）的下次脉动；本季已是最后一回合或不再是出牌阶段时返回 -1。不改动传入的局面。
+static func next_turn_pulse(st: RunState) -> int:
+	if st.phase != RunState.Phase.PLAY or st.turn >= st.turns_this_season():
+		return -1
+	var c := RunState.from_dict(st.to_dict())
+	c.ignore_targets = true
+	if c.end_turn() == null or c.phase != RunState.Phase.PLAY:
+		return -1
+	return c.preview().total
+
+
 func _placements() -> Array:
 	var out: Array = []
 	var seen := {}
@@ -229,7 +258,7 @@ func _placements() -> Array:
 			var parent := ""
 			if info != null and not info.parents.is_empty():
 				parent = "，接在" + "+".join(info.parents.map(func(pk): return _pos(pk) + ("树心" if pk == TreeModel.SEED_KEY else Cards.get_def(s.tree.at(pk).type).display_name))) + "后"
-			out.append({"text": "放「%s」到%s%s：下次脉动 %d→%d（共 %d 个可放位置）" % [Cards.get_def(type).display_name, _pos(c.k), parent, now, c.v, cands.size()],
+			out.append({"text": "放「%s」到%s%s：下次脉动 %s（共 %d 个可放位置）" % [Cards.get_def(type).display_name, _pos(c.k), parent, pulse_change_text(now, c.v), cands.size()],
 				"do": "place", "i": i, "k": c.k})
 	return out
 
