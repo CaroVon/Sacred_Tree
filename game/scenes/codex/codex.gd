@@ -406,9 +406,10 @@ func _show_terms() -> void:
 	tab_cards.theme_type_variation = &""
 	tab_combos.theme_type_variation = &""
 	_clear_list()
-	for i in Glossary.TERMS.size():
+	var terms := Glossary.terms()
+	for i in terms.size():
 		var b := Button.new()
-		b.text = Glossary.TERMS[i].name
+		b.text = terms[i].name
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 22)
 		b.pressed.connect(_select_term.bind(i))
@@ -417,7 +418,7 @@ func _show_terms() -> void:
 
 
 func _select_term(i: int) -> void:
-	var term: Dictionary = Glossary.TERMS[i]
+	var term: Dictionary = Glossary.terms()[i]
 	for j in list_box.get_child_count():
 		var b := list_box.get_child(j)
 		if b is Button:

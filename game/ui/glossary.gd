@@ -35,10 +35,13 @@ const TERMS := [
 		"text": "一局三年，每年春、夏、秋、冬四季加一个 3 回合的天灾季；每季 5 回合，累计分要达到目标，否则神树停止生长。\n季节特性：春每回合多抽 1 张；夏每回合多放 1 张；秋末端牌 ×1.5；冬季末最老的 2 个末梢枯萎。目标分逐季陡增，后期会到科学计数法量级（如 3.27e8）。"},
 	{"name": "枯萎", "demo": &"",
 		"text": "冬季季末（打完最后一回合，或在冬季提前收获时），最早放下的 2 个末梢枯萎：离开牌桌，进弃牌堆。冬季牌桌上会把它们标成「季末枯萎」。\n不会枯萎的：刻了「坚韧」、天生坚韧，或挨着「护符」的牌。移栽会让整段枝算作刚放下；往末梢后面再接一张牌，它就不再是末梢。\n和修剪的关系：季末前把它剪掉，牌回到手牌（枯枝、朽木会燃尽）、还换到养分，不会进弃牌堆；但剩下最早放下的末梢会顶上去枯萎。"},
-	{"name": "土地", "demo": &"land",
-		"text": "沃土（网点）：长在上面的牌流出养分 +2。\n岩石（碎纸片）：不能生长。\n泉眼（水纹）：不能生长，但相邻的末梢收获 +2。\n开局随机生成，每年再长出几块，集市里可以清除岩石或养出沃土。"},
-	{"name": "年轮、器物、天灾、集市", "demo": &"",
-		"text": "年轮印记刻在树上的某张牌上：坚韧（不会枯萎、不受天灾）、繁茂（多 1 个芽点）、丰饶（流出 +2）。\n器物改变全局规则，度过天灾后三选一。\n天灾：干旱（树心输出减半）、虫害（每次脉动咬掉一个末梢）、雷击（劈断最长那条枝的末端）。每个天灾季，天灾最多毁掉牌桌上 2 张牌。\n集市在每年天灾之后：用养分买牌、删牌、刻年轮、改造土地。"},
+	# 「gen」词条的正文由 terms() 从数据生成（土地来自 Land，年轮来自 Rules.MARKS），这里只写首尾。
+	{"name": "土地", "demo": &"land", "gen": &"land",
+		"text": "每个格子都有一种地块：",
+		"tail": "开局随机撒下几块，每年再长出几块；牌桌外扩时，新的一圈上还会出现矿脉、熔岩、星井、金沙。集市里可以清除岩石或养出沃土。"},
+	{"name": "年轮、器物、天灾、集市", "demo": &"", "gen": &"marks",
+		"text": "年轮印记在集市里花养分刻到树上的牌上，同一张牌可以刻几种不同的年轮：",
+		"tail": "器物改变全局规则，度过天灾后三选一。\n天灾：干旱（树心输出减半）、虫害（每次脉动咬掉一个末梢）、雷击（劈断最长那条枝的末端）。每个天灾季，天灾最多毁掉牌桌上 2 张牌。\n集市在每季结束后：用养分买牌、删牌、刻年轮、改造土地。"},
 	{"name": "流派与共鸣", "demo": &"",
 		"text": "除了基础的木系，还有齿轮、熔炉、星辰、商会、镜像、封印六个流派，每张新牌的展签上写着它的流派与关键词（传导、末梢、联动、燃料、时机、养分、镜像、封存）。\n牌桌上同一流派的牌达到 2 / 4 / 6 张时激活第 1 / 2 / 3 层「共鸣」，左上角的面板会显示进度。桥牌同时属于两个流派，两边都算；幻影还能替别的流派补一张。"},
 	{"name": "火候与燃烧", "demo": &"",
@@ -76,6 +79,40 @@ const SHORT := {
 	"牌型": "树长成特定形状时的额外倍率：长茎、星芒、闭环 ×2，对称让本回合总分 ×1.5。",
 	"本季累计": "这一季每回合得分加起来的总和（不要求连续）。一季 5 回合（天灾季 3 回合），打完时累计达到目标才能进入下一季。",
 }
+
+
+## 全部词条（codex 用）。带「gen」的词条把数据生成的条目夹在 text 与 tail 之间。
+static func terms() -> Array:
+	var out: Array = []
+	for term: Dictionary in TERMS:
+		if not term.has("gen"):
+			out.append(term)
+			continue
+		var lines: Array[String] = land_lines() if term.gen == &"land" else mark_lines()
+		var t := term.duplicate()
+		t.text = "%s\n%s\n%s" % [term.text, "\n".join(lines), term.tail]
+		out.append(t)
+	return out
+
+
+## 土地词条：每种地块一行「名字（外观）：效果」，与 Land.NAMES 一一对应。
+static func land_lines() -> Array[String]:
+	var out: Array[String] = []
+	for t in Land.NAMES.size():
+		var d := Land.desc_of(t)
+		if t == Land.Type.PLAIN:
+			out.append("%s：普通的格子，没有额外效果。" % Land.NAMES[t])
+		else:
+			out.append("%s（%s）：%s。" % [Land.NAMES[t], Land.LOOKS[t], d])
+	return out
+
+
+## 年轮词条：每种年轮一行「名字：效果」，遍历 Rules.MARKS。
+static func mark_lines() -> Array[String]:
+	var out: Array[String] = []
+	for id in Rules.MARKS:
+		out.append("%s：%s。" % [Rules.MARKS[id].name, Rules.MARKS[id].desc])
+	return out
 
 
 static func _put(t: TreeModel, type: StringName, parent: Vector2i, dir: int) -> TreeNode:

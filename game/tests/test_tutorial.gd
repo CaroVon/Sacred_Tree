@@ -109,3 +109,40 @@ func test_wither_facts() -> void:
 		var to: Vector2i = tg.keys()[0]
 		s3.transplant(Hex.DIRS[1], to)
 		check_eq(s3.tree.tips().back().key, to, "移栽过的果算作刚放下（排到最后才枯萎）")
+
+
+## 图鉴的土地 / 年轮词条由数据生成：条目数与数据一致，不出现已删掉的年轮（繁茂），集市写成每季。
+func test_glossary_land_and_marks_match_data() -> void:
+	var mark_names: Array = Rules.MARKS.values().map(func(m): return m.name)
+	var lands := Glossary.land_lines()
+	check_eq(lands.size(), Land.NAMES.size(), "土地词条数等于 Land.NAMES.size()")
+	for i in lands.size():
+		check(lands[i].begins_with(Land.NAMES[i]), "第 %d 条土地是「%s」" % [i, Land.NAMES[i]])
+	var marks := Glossary.mark_lines()
+	check_eq(marks.size(), Rules.MARKS.size(), "年轮词条数等于 Rules.MARKS.size()")
+	for line in marks:
+		var nm: String = line.split("：")[0]
+		check(mark_names.has(nm), "词条里的年轮「%s」应在 Rules.MARKS 里" % nm)
+	var all := ""
+	for term: Dictionary in Glossary.terms():
+		all += term.text + "\n"
+	check(not all.contains("繁茂"), "图鉴里不该再有「繁茂」")
+	check(not all.contains("每年天灾之后"), "集市是每季都进，不是每年天灾之后")
+	for nm in mark_names:
+		check(all.contains(nm), "图鉴应提到年轮「%s」" % nm)
+	for nm in Land.NAMES:
+		check(all.contains(nm), "图鉴应提到地块「%s」" % nm)
+	check_eq(Glossary.terms().size(), Glossary.TERMS.size())
+
+
+## 年度地图的地块图例：除平地外每种地块一枚色块，悬停都有说明。
+func test_land_legend_chips_have_tooltips() -> void:
+	var lg := LandLegend.new()
+	var chips := 0
+	for ch in lg.get_children():
+		if String(ch.name).begins_with("Land"):
+			chips += 1
+			check(ch.tooltip_text.contains(Land.desc_of(int(String(ch.name).substr(4)))), "%s 悬停应写效果" % ch.name)
+			check(ch.mouse_filter == Control.MOUSE_FILTER_STOP, "%s 能接收悬停" % ch.name)
+	check_eq(chips, Land.NAMES.size() - 1, "每种非平地地块一枚色块")
+	lg.free()
