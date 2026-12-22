@@ -11,6 +11,10 @@
 单步回复解析失败：带错误提示重试 2 次 → 正则抽 pick → 仍失败就跳过该步（选最后一项），不丢整局。
 问卷解析失败同样重试，仍失败降级为原文。call_failures（被跳过的步数）≥3 的局记 invalid:true，
 汇总里剔除并注明原因；summary.md 无论如何都会写出。
+
+额度预检：开跑前先发一个最小请求（tag play:preflight，计入试玩上限 OPENCODE_PLAYTEST_CAP / 记进 usage.jsonl）。
+碰到 402/401/余额不足或上限已满，立即以退出码 2 退出并提示充值或换 --model；其他预检失败退出码 3。
+连接重置/超时每次调用最多重试 CONN_RETRIES 次（指数退避）。对局中途碰到额度问题，所有局立即停下并记为无效。
 """
 from __future__ import annotations
 
@@ -20,11 +24,12 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from delegate import ROOT, chat  # noqa: E402
+from delegate import ROOT, QuotaError, chat  # noqa: E402
 
 GODOT = ROOT / "tools" / "godot" / "Godot_v4.7.2-stable_win64_console.exe"
 
@@ -60,6 +65,9 @@ SURVEY = """你刚玩完（或中途放下）一局《神树》。你的玩家�
 
 INVALID_FAILURES = 3      # 一局里有这么多步最终没拿到模型的选择（只能跳过），整局记为无效，不进汇总
 STEP_RETRIES = 2          # 单步解析失败后，带错误提示再问几次
+CONN_RETRIES = 2          # 连接重置/超时：每次调用再试几次（指数退避）
+PREFLIGHT_TIMEOUT = 120   # 预检单次请求的超时（秒）；opencode 冷启动要几秒
+STOP = threading.Event()  # 任何一局碰到额度问题就置位，其余局在下一步停下
 
 RETRY_HINT = ("你上一条回复无法解析：{err}。请只输出一个 JSON 对象，不要任何多余文字、不要代码块，"
               "形如 {{\"pick\": 0, \"thought\": \"…\"}}，pick 必须是 0 到 {n_max} 之间的整数。")
@@ -141,7 +149,9 @@ def _ask_pick(chat_fn, model: str, sys_prompt: str, user: str, n: int, cycle: st
     for attempt in range(STEP_RETRIES + 1):
         try:
             text = chat_fn(model, msgs, json_mode=not model.startswith("opencode"), temperature=0.8, max_tokens=800,
-                           cycle=cycle, tag=tag)
+                           cycle=cycle, tag=tag, retries=CONN_RETRIES + 1)
+        except QuotaError:
+            raise  # 没额度了：整局（以及其他局）都停下，别一步步空转
         except Exception as e:  # noqa: BLE001  调用本身失败（chat 内部已重试过网络错误），不再追问
             say(f"模型调用失败（{type(e).__name__}: {str(e)[:120]}）")
             break
@@ -173,7 +183,7 @@ def _ask_survey(chat_fn, model: str, prompt: str, cycle: str | None, tag: str, s
     for attempt in range(STEP_RETRIES + 1):
         try:
             text = chat_fn(model, msgs, json_mode=not model.startswith("opencode"), temperature=0.6, max_tokens=2000,
-                           cycle=cycle, tag=tag) or ""
+                           cycle=cycle, tag=tag, retries=CONN_RETRIES + 1) or ""
         except Exception as e:  # noqa: BLE001
             say(f"问卷调用失败（{type(e).__name__}: {str(e)[:120]}）")
             break
@@ -199,6 +209,13 @@ def play_one(persona: str, seed: int, model: str, max_steps: int, out: Path, cyc
     """玩一局。任何情况下都写出 <人设>_<种子>.json（出异常也写，记为无效局）。"""
     try:
         return _play_one(persona, seed, model, max_steps, out, cycle, mock)
+    except QuotaError as e:
+        STOP.set()
+        rec = {"persona": persona, "seed": seed, "model": model, "steps": 0, "call_failures": None,
+               "ending": f"额度/鉴权问题，中止：{e}", "end": None, "survey": {}, "log": [], "invalid": True,
+               "invalid_reason": f"额度/鉴权问题，中止：{str(e)[:300]}"}
+        (out / f"{persona}_{seed}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+        return rec
     except Exception as e:  # noqa: BLE001
         rec = {"persona": persona, "seed": seed, "model": "mock-bad-json" if mock else model, "steps": 0,
                "call_failures": None, "ending": f"工具异常：{type(e).__name__}: {e}", "end": None, "survey": {},
@@ -233,6 +250,8 @@ def _play_one(persona: str, seed: int, model: str, max_steps: int, out: Path, cy
                 continue
             st = json.loads(line[8:])
             opts = st["options"]
+            if STOP.is_set():
+                raise QuotaError("另一局碰到额度/鉴权问题，本局随之停下")
             if steps >= max_steps:
                 proc.stdin.write("quit\n")
                 proc.stdin.flush()
@@ -334,6 +353,25 @@ def summarize(recs: list[dict], out: Path, expected: list[tuple[str, int]] | Non
     (out / "summary.md").write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
+QUOTA_HINT = ("模型没有额度或鉴权失败：{err}\n"
+              "  - DeepSeek / MiniMax 返回 402 说明欠费，需要充值；\n"
+              "  - 或用 --model 换一个有额度的模型（默认 opencode:opencode-go/deepseek-v4.1-flash）；\n"
+              "  - opencode 试玩上限已满时，可设环境变量 OPENCODE_PLAYTEST_CAP 调高（先确认确实要花这些调用）。")
+
+
+def preflight(chat_fn, model: str, cycle: str | None) -> tuple[int, str]:
+    """开跑前发一个最小请求。返回 (退出码, 提示)：0 表示可以开跑，2 额度/鉴权问题，3 其他失败。
+    预检本身记账（tag play:preflight，计入试玩上限）。"""
+    try:
+        chat_fn(model, [{"role": "user", "content": "只回复两个字：在线"}], temperature=0.0, max_tokens=16,
+                cycle=cycle, tag="play:preflight", retries=CONN_RETRIES + 1, timeout=PREFLIGHT_TIMEOUT)
+    except QuotaError as e:
+        return 2, QUOTA_HINT.format(err=str(e)[:300])
+    except Exception as e:  # noqa: BLE001
+        return 3, f"预检失败（{type(e).__name__}: {str(e)[:300]}），没有开跑。检查网络或换 --model 再试。"
+    return 0, ""
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--personas", default=",".join(PERSONAS))
@@ -344,6 +382,7 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--out", default=str(ROOT / "docs" / "cycles" / "_adhoc" / "playtest"))
     ap.add_argument("--cycle")
+    ap.add_argument("--no-preflight", action="store_true", help="跳过开跑前的额度预检")
     ap.add_argument("--mock-bad-json", action="store_true",
                     help="离线测试钩子：用固定的坏回复替换模型输出，验收重试/正则降级/无效局，不消耗额度")
     a = ap.parse_args()
@@ -352,6 +391,15 @@ def main() -> None:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     jobs = [(ps[i % len(ps)], a.seed + i) for i in range(n)]
+    if not (a.mock_bad_json or a.no_preflight):
+        t0 = time.time()
+        code, msg = preflight(chat, a.model, a.cycle)
+        if code:
+            (out / "summary.md").write_text(f"# 模拟试玩汇总\n\n**没有开跑：预检失败（{a.model}）。**\n\n```\n{msg}\n```\n",
+                                            encoding="utf-8")
+            print(f"[预检] {a.model} 失败（{time.time() - t0:.1f} 秒）\n{msg}", file=sys.stderr, flush=True)
+            sys.exit(code)
+        print(f"[预检] {a.model} 可用（{time.time() - t0:.1f} 秒）", flush=True)
     recs = []
     try:
         with cf.ThreadPoolExecutor(a.jobs) as ex:
