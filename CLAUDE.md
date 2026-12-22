@@ -5,18 +5,25 @@ Godot 4.7.2 卡牌肉鸽，项目在 `game/`，引擎在 `tools/godot/`（不在
 
 ## 命令（仓库根目录）
 ```sh
-G="D:/dev/The tree/tools/godot/Godot_v4.7.2-stable_win64_console.exe"
-$G --headless --path game --import                         # 新增 class_name 后必须先跑
-$G --headless --path game -s tests/run_tests.gd [-- 过滤]   # 136+ 个测试，失败时退出码 1
-$G --headless --path game -s tools/balance_sim.gd -- 200 planner real 1 <流派|any>
+G="D:/dev/The tree/tools/godot/Godot_v4.7.2-stable_win64_console.exe"   # 路径有空格，调用时一律写 "$G"
+"$G" --headless --path game --import                         # 新增 class_name 后必须先跑
+"$G" --headless --path game -s tests/run_tests.gd [-- 过滤]   # 136+ 个测试，失败时退出码 1
+"$G" --headless --path game -s tools/balance_sim.gd -- 200 planner real 1 <流派|any>
 PYTHONIOENCODING=utf-8 python game/tools/calibrate.py real 60          # 七流派并行校准
-SHENTREE_SAVE_DIR=<临时目录> $G --headless --path game -s tools/ui_smoke.gd -- 1 easy
-SHENTREE_SAVE_DIR=<临时目录> $G --path game -s tools/shot.gd -- season out.png 3 5   # 截图需要窗口
-$G --headless --path game -s tools/play_harness.gd -- <种子> stdin|bot|random       # 文本试玩接口
-python tools/agents/playtest.py --runs 5 --out docs/cycles/<轮次>/playtest          # LLM 模拟玩家
+SHENTREE_SAVE_DIR=<临时目录> "$G" --headless --path game -s tools/ui_smoke.gd -- 1 easy
+"$G" --headless --path game -s tools/play_harness.gd -- <种子> stdin|bot|random       # 文本试玩接口
+# 截图类：必须有窗口（不加 --headless），输出路径用绝对路径（--path game 会把工作目录切到 game/）
+SHENTREE_SAVE_DIR=<临时目录> "$G" --path game -s tools/shot.gd -- season "<绝对路径>/out.png" 3 5
+SHENTREE_SAVE_DIR=<临时目录> "$G" --path game -s tools/readability_shots.gd -- "<绝对路径目录>"   # 12 张，约 35 秒
+SHENTREE_SAVE_DIR=<临时目录> "$G" --path game -s tools/tutorial_smoke.gd -- "<绝对路径目录>"      # 打印 TUTORIAL OK，约 36 张
+SHENTREE_SAVE_DIR=<临时目录> "$G" --headless --path game -s tools/tutorial_smoke.gd              # 只检查不截图可以无头
+python tools/agents/playtest.py --runs 5 --out docs/cycles/<轮次>/playtest --cycle docs/cycles/<轮次>   # LLM 模拟玩家（先自动预检额度）
+python tools/agents/test_agents.py                                                 # playtest/delegate 离线测试（模拟 402、连接重置）
 python tools/agents/delegate.py --to deepseek --task 任务.md --files ... --out ...  # 外包给便宜模型
 ```
 - **跑 ui_smoke / 截图 / tutorial_smoke / readability_shots 一律设 `SHENTREE_SAVE_DIR` 到临时目录**，否则会覆盖玩家存档。
+- 截图工具没出图的两个老坑：加了 `--headless`（`frame_post_draw` 永远不来，脚本卡死）；目录给了相对路径（落到 `game/` 下，目录不存在就存不上）。现在两个工具碰到这两种情况会直接报错退出（退出码 1）。
+- `playtest.py` 开跑前发一个最小请求预检（tag `play:preflight`，记进 usage.jsonl、计入 `OPENCODE_PLAYTEST_CAP`）：402/401/余额不足/上限已满 → 退出码 2，其他预检失败 → 3。连接重置每次调用最多重试 2 次（指数退避）。
 - Godot 遇到脚本错误时退出码也可能是 0：检查输出里有没有 `SCRIPT ERROR` / `Parse Error`。
 
 ## 结构

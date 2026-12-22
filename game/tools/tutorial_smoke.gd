@@ -1,6 +1,7 @@
 extends SceneTree
 ## 开发工具：自动走完新手指导，检查每一步的限制是否生效，并在关键步骤截图。
-## godot --path game -s tools/tutorial_smoke.gd -- <截图目录>
+## 只做检查可以加 --headless 且不给目录；要截图就不能加 --headless，目录用绝对路径：
+## SHENTREE_SAVE_DIR=<临时目录> godot --path game -s tools/tutorial_smoke.gd -- <绝对路径目录>
 
 var game
 var shots := ""
@@ -22,7 +23,9 @@ func _shot(name: String) -> void:
 	if shots == "":
 		return
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(shots.path_join(name + ".png"))
+	var path := shots.path_join(name + ".png")
+	if root.get_texture().get_image().save_png(path) != OK:
+		problems.append("截图没存上：" + path)
 
 
 ## 每一拍：有气泡卡；指定了目标的，聚光矩形非空且在屏幕内。
@@ -47,6 +50,12 @@ func _expect(cond: bool, msg: String) -> void:
 
 
 func _go() -> void:
+	if shots != "":
+		var bad := _prepare_out_dir(shots)
+		if bad != "":
+			print("ERROR: ", bad)
+			quit(1)
+			return
 	root.content_scale_size = Vector2i(1920, 1080)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
@@ -168,3 +177,17 @@ func _go() -> void:
 		for p in problems:
 			print("PROBLEM: ", p)
 	quit()
+
+
+## 截图目录检查：返回错误说明，空串表示可以截。
+## 历史坑（2026-12-22 轮）：① 加了 --headless 时 frame_post_draw 永远不来，脚本卡死、一张图都没有；
+## ② Godot 的 --path game 会把工作目录切到 game/，传相对路径会存到 game/<相对路径>，目录不存在就静默失败。
+func _prepare_out_dir(d: String) -> String:
+	if DisplayServer.get_name() == "headless":
+		return "截图需要窗口渲染：去掉 --headless 再跑"
+	if not (d.begins_with("user://") or d.begins_with("res://") or d.is_absolute_path()):
+		return "截图目录请用绝对路径（--path game 会把工作目录切到 game/，相对路径「%s」存不进去）" % d
+	var err := DirAccess.make_dir_recursive_absolute(d)
+	if err != OK:
+		return "建不了截图目录「%s」（错误 %d）" % [d, err]
+	return ""
