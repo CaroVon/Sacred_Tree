@@ -53,7 +53,7 @@ const REVIEW = {
 const roleOf = t => (t.owner === 'artist' ? 'artist' : 'engineer')
 const ticketText = t => `票 ${t.id}「${t.title}」（${t.kind}）\n问题：${t.problem}\n方案：${t.proposal}\n验收：${t.acceptance}` +
   (t.decision ? `\n用户拍板：${t.decision}` : '') +
-  (t.owner === 'deepseek' ? '\n这张票是机械类活：优先用 tools/agents/delegate.py --to deepseek 生成改动，你负责审查、应用和验证。' : '')
+  (t.owner === 'deepseek' ? '\n这张票是机械类活：优先用 tools/agents/delegate.py --to minimax 生成改动（DeepSeek 当前欠费不可用），你负责审查、应用和验证。' : '')
 
 phase('Build')
 const built = await pipeline(

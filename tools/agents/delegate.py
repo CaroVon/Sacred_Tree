@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import uuid
 import re
 import shutil
 import subprocess
@@ -40,6 +41,9 @@ ENDPOINTS = {
 }
 OPENCODE_DEFAULT = "opencode-go/kimi-k3"
 OPENCODE_CAP = int(os.environ.get("OPENCODE_CAP", "15"))
+# 模拟试玩（tag 以 play:/survey: 开头）单独计数：一局要上百次调用，不占第二意见的 15 次（2026-12 用户同意试玩改用 opencode）
+OPENCODE_PLAYTEST_CAP = int(os.environ.get("OPENCODE_PLAYTEST_CAP", "800"))
+PLAYTEST_TAGS = ('"tag": "play:', '"tag": "survey:')
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 
@@ -57,11 +61,12 @@ def _log(cycle: Path, rec: dict) -> None:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def _opencode_used(cycle: Path) -> int:
+def _opencode_used(cycle: Path, playtest: bool = False) -> int:
     p = cycle / "usage.jsonl"
     if not p.exists():
         return 0
-    return sum(1 for line in p.read_text(encoding="utf-8").splitlines() if '"provider": "opencode"' in line)
+    return sum(1 for line in p.read_text(encoding="utf-8").splitlines()
+               if '"provider": "opencode"' in line and any(t in line for t in PLAYTEST_TAGS) == playtest)
 
 
 def parse_target(t: str) -> tuple[str, str]:
@@ -80,11 +85,14 @@ def chat(target: str, messages: list[dict], *, json_mode: bool = False, temperat
     cyc = cycle_dir(cycle)
     t0 = time.time()
     if prov == "opencode":
-        used = _opencode_used(cyc)
-        if used >= OPENCODE_CAP:
-            raise RuntimeError(f"opencode 本轮已用 {used} 次，达到上限 {OPENCODE_CAP}（设 OPENCODE_CAP 可调）")
+        is_pt = tag.startswith(("play:", "survey:"))
+        cap = OPENCODE_PLAYTEST_CAP if is_pt else OPENCODE_CAP
+        used = _opencode_used(cyc, is_pt)
+        if used >= cap:
+            raise RuntimeError(f"opencode 本轮{'试玩' if is_pt else ''}已用 {used} 次，达到上限 {cap}"
+                               f"（设 {'OPENCODE_PLAYTEST_CAP' if is_pt else 'OPENCODE_CAP'} 可调）")
         prompt = "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in messages)
-        pf = cyc / f"_opencode_prompt_{int(t0)}.md"
+        pf = cyc / f"_opencode_prompt_{int(t0)}_{os.getpid()}_{uuid.uuid4().hex[:6]}.md"
         pf.write_text(prompt, encoding="utf-8")
         exe = shutil.which("opencode") or "opencode"
         r = subprocess.run([exe, "run", "-m", model, "-f", str(pf), "--",

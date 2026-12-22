@@ -339,7 +339,7 @@ def main() -> None:
     ap.add_argument("--personas", default=",".join(PERSONAS))
     ap.add_argument("--runs", type=int, default=0, help="总局数（默认每个人设一局）")
     ap.add_argument("--seed", type=int, default=int(time.time()) % 100000)
-    ap.add_argument("--model", default="deepseek", help="deepseek / deepseek:deepseek-v4-pro / minimax / opencode:<model>")
+    ap.add_argument("--model", default="opencode:opencode-go/deepseek-v4.1-flash", help="默认 opencode-go（2026-12：DeepSeek/MiniMax 欠费，用户同意改用 opencode，单独上限 OPENCODE_PLAYTEST_CAP）；可选 deepseek / deepseek:deepseek-v4-pro / minimax / opencode:<model>")
     ap.add_argument("--max-steps", type=int, default=250)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--out", default=str(ROOT / "docs" / "cycles" / "_adhoc" / "playtest"))
