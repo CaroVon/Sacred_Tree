@@ -8,6 +8,7 @@ Godot 4.7.2 卡牌肉鸽，项目在 `game/`，引擎在 `tools/godot/`（不在
 G="D:/dev/The tree/tools/godot/Godot_v4.7.2-stable_win64_console.exe"
 $G --headless --path game --import                         # 新增 class_name 后必须先跑
 $G --headless --path game -s tests/run_tests.gd [-- 过滤]   # 136+ 个测试，失败时退出码 1
+python game/tools/cards/make_cards.py --check                # .tres 与脚本不一致时列出差异、退出 1（不写盘）
 $G --headless --path game -s tools/balance_sim.gd -- 200 planner real 1 <流派|any>
 PYTHONIOENCODING=utf-8 python game/tools/calibrate.py real 60          # 七流派并行校准
 SHENTREE_SAVE_DIR=<临时目录> $G --headless --path game -s tools/ui_smoke.gd -- 1 easy
