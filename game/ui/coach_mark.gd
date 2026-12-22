@@ -246,6 +246,10 @@ func _update_layout() -> void:
 	var tail := _arrow_from - dir * GAP
 	var pos: Vector2 = [Vector2(tail.x - cs.x, tail.y - cs.y * 0.5), Vector2(tail.x, tail.y - cs.y * 0.5),
 		Vector2(tail.x - cs.x * 0.5, tail.y - cs.y), Vector2(tail.x - cs.x * 0.5, tail.y)][side]
+	# 从左右两侧指时，气泡卡不高过目标的上沿（否则会盖住右栏「下次脉动预计」框的标题一带）；
+	# 箭头仍要落在卡片的高度范围内
+	if side <= 1:
+		pos.y = maxf(pos.y, minf(u.position.y + 10.0, _arrow_to.y - 48.0))
 	pos.x = clampf(pos.x, 16.0, vp.x - cs.x - 16.0)
 	pos.y = clampf(pos.y, 16.0, vp.y - cs.y - 16.0)
 	_card.position = pos
