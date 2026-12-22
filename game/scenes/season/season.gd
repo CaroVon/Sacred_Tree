@@ -729,9 +729,11 @@ func _refresh_hand() -> void:
 	b_end.urge = run.phase == RunState.Phase.PLAY and (run.plays <= 0 or hand_view.cards().all(func(c): return c.disabled))
 
 
-## 提示丝带的两档：普通说明 / 关键警告（卡死、季末枯萎、放下后封死芽点这类会直接输分的情况）。
-enum HintLevel { NORMAL, WARN }
+## 提示丝带的三档：普通说明 / 琥珀提示（同一季第一次卡死）/ 关键警告（再次卡死、季末枯萎、放下后封死芽点这类会直接输分的情况）。
+enum HintLevel { NORMAL, CAUTION, WARN }
 var hint_level: int = -1
+## 卡死提示的分档计数（同一季第一次琥珀、第二次起红色）。
+var stuck_alert := StuckAlert.new()
 
 
 ## 设置提示丝带的文字和档位。警告档用赭红底、奶白粗字、字号 +2，一眼能和普通说明区分。
@@ -745,26 +747,49 @@ func _set_hint_level(level: int) -> void:
 		return
 	hint_level = level
 	var warn := level == HintLevel.WARN
+	var caution := level == HintLevel.CAUTION
+	var strong := warn or caution
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(Palette.TERRA.darkened(0.12), 0.96) if warn else Color(Palette.SHEET, 0.96)
-	sb.border_color = Palette.GOLD if warn else Color(Palette.OCHRE, 0.9)
-	sb.border_width_top = 2 if warn else 1
-	sb.border_width_bottom = 2 if warn else 1
+	sb.bg_color = hint_bg_color(level)
+	sb.border_color = Palette.GOLD if warn else (Palette.GOLD.darkened(0.15) if caution else Color(Palette.OCHRE, 0.9))
+	sb.border_width_top = 2 if strong else 1
+	sb.border_width_bottom = 2 if strong else 1
 	sb.content_margin_left = 20
 	sb.content_margin_right = 20
-	sb.content_margin_top = 7 if warn else 6
-	sb.content_margin_bottom = 7 if warn else 6
-	if warn:
-		sb.shadow_color = Color(Palette.INK, 0.35)
+	sb.content_margin_top = 7 if strong else 6
+	sb.content_margin_bottom = 7 if strong else 6
+	if strong:
+		sb.shadow_color = Color(Palette.INK, 0.35 if warn else 0.22)
 		sb.shadow_size = 6
 	hint_box.add_theme_stylebox_override("panel", sb)
 	hint.add_theme_color_override("font_color", Palette.CREAM if warn else Palette.INK)
-	hint.add_theme_font_override("font", Palette.body() if warn else Palette.caption())
-	hint.add_theme_font_size_override("font_size", 22 if warn else 19)
+	hint.add_theme_font_override("font", Palette.body() if strong else Palette.caption())
+	hint.add_theme_font_size_override("font_size", 22 if strong else 19)
+
+
+## 各档底色：普通米色纸 / 琥珀 / 赭红。
+static func hint_bg_color(level: int) -> Color:
+	match level:
+		HintLevel.WARN:
+			return Color(Palette.TERRA.darkened(0.12), 0.96)
+		HintLevel.CAUTION:
+			return Color(Palette.OCHRE.lightened(0.28), 0.97)
+	return Color(Palette.SHEET, 0.96)
+
+
+## 提示条悬停说明：有内容时才接收鼠标，避免挡住下面的牌桌。
+func _set_hint_tooltip(text: String) -> void:
+	if hint_box.tooltip_text == text:
+		return
+	hint_box.tooltip_text = text
+	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE if text == "" else Control.MOUSE_FILTER_STOP
 
 
 func _refresh_hint() -> void:
 	_set_hint_level(HintLevel.NORMAL)
+	_set_hint_tooltip("")
+	var stuck_nth := stuck_alert.observe(run.year * 10 + run.season, run.turn,
+		tut == null and run.phase == RunState.Phase.PLAY and run.hand_stuck())
 	if run.phase == RunState.Phase.DISCARD:
 		hint.text = "手牌超过上限 %d：点手牌弃掉，还需弃 %d 张。" % [run.hand_limit(), run.overflow()]
 	elif transplant_mode and transplant_from == BoardView.NO_CELL:
@@ -778,18 +803,16 @@ func _refresh_hint() -> void:
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
-		var adv := _prune_advice()
-		var redraw := "；也可以花 %d 养分重抽" % Rules.REDRAW_COST if run.can_redraw() else ""
+		# 提示条只留一行推荐；移栽、重抽、疏枝、集市加芽点放进悬停和右栏按钮高亮
+		var adv := _prune_advice() if run.can_prune() else []
+		var best := {}
 		if not adv.is_empty():
-			var a: Dictionary = adv[0]
-			var when := "剪下的牌本回合就能再打" if a.live else "下回合 %d 张手牌可打出" % a.playable_next
-			hint.text = "手里的牌都打不出去：树上没有空芽点了。推荐修剪标出的%s（剪掉 %d 张，空芽点 %d→%d，%s%s）%s，或者「移栽」换个方向。" % [
-				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, when, "，剪后能长出分叉" if a.fork_room else "", redraw]
-		else:
-			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点（末端牌也能加芽点）。" % redraw
-		if run.can_shed():
-			hint.text += "也可以「疏枝」（本季 1 次）：弃 1 张手牌换 %d 养分，再白得 1 次修剪。" % Rules.SHED_SAP
-		_set_hint_level(HintLevel.WARN)
+			best = (adv[0] as Dictionary).duplicate()
+			best["name"] = _nm(run.tree.at(best.k))
+		hint.text = StuckAlert.banner_text(not best.is_empty(), best.get("live", false))
+		_set_hint_tooltip(StuckAlert.exits_tooltip(best, run.can_prune(), run.can_transplant(),
+			Rules.REDRAW_COST if run.can_redraw() else 0, Rules.SHED_SAP if run.can_shed() else 0))
+		_set_hint_level(HintLevel.WARN if StuckAlert.is_warning(stuck_nth) else HintLevel.CAUTION)
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
@@ -926,6 +949,7 @@ func _resonance_up(f: StringName, tier: int) -> void:
 
 func _on_cell_hovered(c: Vector2i) -> void:
 	_set_hint_level(HintLevel.NORMAL)
+	_set_hint_tooltip("")
 	var now := run.preview().total
 	board.highlight = {}
 	board.delta = {}
