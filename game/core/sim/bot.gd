@@ -21,6 +21,8 @@ const NO_PORT_PENALTY := 4.0
 ## 封存的收获按这个倍数折算（季末释放会翻倍以上）；产出的养分每点折算成多少分（相对平均末梢）。
 const STORE_WEIGHT := 1.6
 const SAP_WEIGHT := 0.5
+## 封印 / 商会流派对复利（封金匣）的额外偏好（名次提前这么多）。
+const COMPOUND_PREF := 30
 ## 主流派对应的启程者。
 const STARTER_FOR := {
 	&"wood": &"gardener", &"gear": &"artisan", &"forge": &"artisan",
@@ -215,6 +217,9 @@ func _rank_card(id: StringName) -> int:
 		r = 20 - d.rarity * 8
 	if focus != &"" and d.has_family(focus):
 		r -= 1000
+	# 复利（封金匣）：封印、商会流派攒着养分、靠封存释放得分，排在其他传说前面
+	if d.compound and (focus == &"seal" or focus == &"coin"):
+		r -= COMPOUND_PREF
 	return r
 
 

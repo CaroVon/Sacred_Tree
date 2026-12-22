@@ -558,14 +558,15 @@ func harvest() -> bool:
 	if not can_harvest():
 		return false
 	var gain := harvest_sap()
-	sap += gain
 	if has_relic(&"timebox"):
 		var left := turns_this_season() - turn + 1
 		for n: TreeNode in tree.nodes.values():
 			if n.stored > 0:
 				n.sealed += left
 	add_log("提前收获：剩余 %d 回合，得 %d 养分" % [turns_this_season() - turn + 1, gain])
+	# 先释放再加养分：复利按释放那一刻的养分算，与收获前看到的预计释放一致
 	release_seals()
+	sap += gain
 	if Rules.is_winter(season):
 		wither(Rules.WINTER_WITHER)
 	_end_season()
@@ -687,6 +688,7 @@ func is_tough_at(n: TreeNode) -> bool:
 func pending_release(extra_mult: float = -1.0) -> int:
 	if extra_mult < 0.0:
 		extra_mult = _break_mult()
+	extra_mult *= compound_mult()
 	var bonus: float = Pulse.SEAL_RES[res_tier(&"seal")] + (0.25 if has_relic(&"signet") else 0.0)
 	var total := 0
 	for n: TreeNode in tree.nodes.values():
@@ -708,6 +710,23 @@ func _break_mult() -> float:
 		if not n.is_seed() and n.def().release_on_prune > 0.0:
 			return Rules.BREAK_PASSIVE_MULT
 	return 1.0
+
+
+## 复利（封金匣在牌桌上）：所有封存释放 ×(1 + COMPOUND_PER_SAP × min(当前养分, COMPOUND_SAP_CAP))。
+## 与解印的倍率相乘；c 为计分规则（默认当前规则），原型规则下不生效。
+func compound_mult(c: Pulse.Context = null) -> float:
+	var on_board := false
+	for n: TreeNode in tree.nodes.values():
+		if not n.is_seed() and n.def().compound:
+			on_board = true
+			break
+	if not on_board:
+		return 1.0
+	if c == null:
+		c = ctx()
+	if not c.compound:
+		return 1.0
+	return 1.0 + Rules.COMPOUND_PER_SAP * mini(maxi(sap, 0), Rules.COMPOUND_SAP_CAP)
 
 
 func release_seals(extra_mult: float = -1.0) -> int:

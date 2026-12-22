@@ -57,6 +57,10 @@ const OVERKILL_SAP := 2
 const OVERKILL_MAX_TIERS := 3
 ## 传说「解印」在牌桌上时，季末释放封存再 ×这个数。
 const BREAK_PASSIVE_MULT := 1.5
+## 传说「封金匣」的复利：在牌桌上时，所有封存释放 ×(1 + 每点养分 x × min(养分, 上限))，用释放那一刻的养分。
+## 描述文字由 tools/cards/make_cards.py 生成，改这里要同步改那边的同名常量。
+const COMPOUND_PER_SAP := 0.1
+const COMPOUND_SAP_CAP := 20
 const RELIC_SELL_RATIO := 0.5
 
 const START_DECK := {
