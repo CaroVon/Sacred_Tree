@@ -767,7 +767,7 @@ func _refresh_hint() -> void:
 	elif shed_mode:
 		hint.text = "疏枝：点一张手牌弃掉，得 %d 养分，并获得本回合 1 次免费修剪。每季只能用 1 次。按 S 或 Esc 取消。" % Rules.SHED_SAP
 	elif prune_mode:
-		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 下回合能打出的手牌最多，其次脉动损失最小。"
+		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 能打出的手牌最多，其次剪后能长出分叉，再其次脉动损失最小。"
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
@@ -775,8 +775,9 @@ func _refresh_hint() -> void:
 		var redraw := "；也可以花 %d 养分重抽" % Rules.REDRAW_COST if run.can_redraw() else ""
 		if not adv.is_empty():
 			var a: Dictionary = adv[0]
-			hint.text = "手里的牌都打不出去：树上没有空芽点了。推荐修剪标出的%s（剪掉 %d 张，空芽点 %d→%d，下回合 %d 张手牌可打出）%s，或者「移栽」换个方向。" % [
-				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, a.playable_next, redraw]
+			var when := "剪下的牌本回合就能再打" if a.live else "下回合 %d 张手牌可打出" % a.playable_next
+			hint.text = "手里的牌都打不出去：树上没有空芽点了。推荐修剪标出的%s（剪掉 %d 张，空芽点 %d→%d，%s%s）%s，或者「移栽」换个方向。" % [
+				_nm(run.tree.at(a.k)), a.count, a.buds_before, a.buds_after, when, "，剪后能长出分叉" if a.fork_room else "", redraw]
 		else:
 			hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向%s，或者到集市给牌加芽点（末端牌也能加芽点）。" % redraw
 		if run.can_shed():
@@ -949,8 +950,9 @@ func _on_cell_hovered(c: Vector2i) -> void:
 		if not a.is_empty():
 			board.highlight = Growth.subtree(run.tree, c)
 			var buds: String = ("空出 %d 芽点" % a.buds_freed) if a.buds_freed > 0 else ("空芽点 %d→%d" % [a.buds_before, a.buds_after])
-			hint.text = "剪掉 %d 张：脉动 %s→%s，养分 +%d，%s，下回合 %d 张手牌可打出%s" % [a.count, Pulse.big(a.before), Pulse.big(a.after),
-				a.gain, buds, a.playable_next, "（推荐）" if c == board.prune_best else ""]
+			var when: String = "剪下的牌本回合就能再打" if a.live else "下回合 %d 张手牌可打出" % a.playable_next
+			hint.text = "剪掉 %d 张：脉动 %s→%s，养分 +%d，%s，%s%s%s" % [a.count, Pulse.big(a.before), Pulse.big(a.after),
+				a.gain, buds, when, "，能长出分叉" if a.fork_room else "", "（推荐）" if c == board.prune_best else ""]
 	elif run.tree.has(c) and not board.is_animating() and not prune_mode:
 		_show_flow(c)
 	else:
