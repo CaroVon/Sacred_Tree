@@ -1,9 +1,11 @@
 extends SceneTree
-## 开发工具：批量截取可读性相关界面。godot --path game -s tools/readability_shots.gd -- <目录>
+## 开发工具：批量截取可读性相关界面。需要窗口（不要加 --headless），目录用绝对路径：
+## SHENTREE_SAVE_DIR=<临时目录> godot --path game -s tools/readability_shots.gd -- <绝对路径目录>
 
 var game
 var out := ""
 var _backup := ""
+var _failed := 0
 
 
 func _initialize() -> void:
@@ -20,11 +22,20 @@ func _wait_ms(ms: int) -> void:
 
 func _shot(name: String) -> void:
 	await RenderingServer.frame_post_draw
-	root.get_texture().get_image().save_png(out.path_join(name + ".png"))
-	print("shot ", name)
+	var path := out.path_join(name + ".png")
+	if root.get_texture().get_image().save_png(path) != OK:
+		_failed += 1
+		print("SHOT FAILED ", path)
+		return
+	print("shot ", path)
 
 
 func _go() -> void:
+	var bad := _prepare_out_dir(out)
+	if bad != "":
+		print("ERROR: ", bad)
+		quit(1)
+		return
 	root.content_scale_size = Vector2i(1920, 1080)
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
@@ -93,12 +104,57 @@ func _go() -> void:
 	sc.board._set_hover(Vector2i(9999, 9999))
 	if sc.sel >= 0:
 		sc._select(sc.sel)
+	# 悬停靠近树心的一张牌：信息卡不能盖住光标所在格
+	var near: Vector2i = run.tree.at(TreeModel.SEED_KEY).children[0]
+	sc.board._set_hover(near)
+	await _wait_ms(900)
+	await _shot("season_hover_center")
+	# 再悬停另一侧的末梢，看信息卡换边
+	var far: Vector2i = run.preview().tip_list[0]
+	for t in run.preview().tip_list:
+		if sc.board.center_of(t).x > sc.board.center_of(far).x:
+			far = t
+	sc.board._set_hover(far)
+	await _wait_ms(900)
+	await _shot("season_hover_right")
+	sc.board._set_hover(Vector2i(9999, 9999))
 	game.reduce_motion = true
 	sc._end_turn()
 	await _wait_ms(400)
 	await _shot("season_sheet")
+
+	# 警告档提示条：手牌全打不出去
+	var stuck := RunState.create(5)
+	stuck.tree.land.clear()
+	for d in Growth.SEED_PORTS:
+		var tg := Growth.Target.new()
+		tg.parents.assign([Vector2i.ZERO])
+		tg.facing = d
+		Growth.place(stuck.tree, &"fruit", Hex.DIRS[d], tg)
+	stuck.hand.assign([&"stem", &"fork"])
+	stuck.hand_fresh.assign([false, false])
+	game.run = stuck
+	game.goto(&"season")
+	await _wait_ms(1400)
+	await _shot("season_hint_stuck")
+
+	# 集市：长描述的牌 + 提示条
+	var mk := RunState.create(33)
+	mk.call("_open_market")
+	mk.market_cards.assign([&"star_chart", &"star_retro", &"mirror_myriad", &"forge_phoenix", &"seal_box"])
+	mk.sap = 999
+	game.run = mk
+	game.goto(&"market")
+	await _wait_ms(1600)
+	await _shot("market")
+
+	# 主菜单（左下说明）
+	game.reduce_motion = true
+	game.goto(&"menu")
+	await _wait_ms(1600)
+	await _shot("menu")
 	_restore_save()
-	quit()
+	quit(1 if _failed > 0 else 0)
 
 
 func _restore_save() -> void:
@@ -107,3 +163,17 @@ func _restore_save() -> void:
 	else:
 		var f := FileAccess.open(game.SAVE_PATH, FileAccess.WRITE)
 		f.store_string(_backup)
+
+
+## 截图目录检查：返回错误说明，空串表示可以截。
+## 历史坑（2026-12-22 轮）：① 加了 --headless 时 frame_post_draw 永远不来，脚本卡死、一张图都没有；
+## ② Godot 的 --path game 会把工作目录切到 game/，传相对路径会存到 game/<相对路径>，目录不存在就静默失败。
+func _prepare_out_dir(d: String) -> String:
+	if DisplayServer.get_name() == "headless":
+		return "截图需要窗口渲染：去掉 --headless 再跑"
+	if not (d.begins_with("user://") or d.begins_with("res://") or d.is_absolute_path()):
+		return "截图目录请用绝对路径（--path game 会把工作目录切到 game/，相对路径「%s」存不进去）" % d
+	var err := DirAccess.make_dir_recursive_absolute(d)
+	if err != OK:
+		return "建不了截图目录「%s」（错误 %d）" % [d, err]
+	return ""

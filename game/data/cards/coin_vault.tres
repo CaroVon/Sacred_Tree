@@ -15,5 +15,5 @@ price = 6
 rarity = 1
 family = Array[StringName]([&"coin"])
 keywords = Array[StringName]([&"tip", &"sap"])
-desc = "末端；×(1 + 0.25×养分)"
-sap_mul = 0.25
+desc = "末端；×(1 + 0.2×养分)"
+sap_mul = 0.2

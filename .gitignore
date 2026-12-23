@@ -7,3 +7,9 @@ __pycache__/
 *.pyc
 deploy/web/public/
 dist/
+
+# agent 流水线的临时产物
+docs/cycles/_adhoc/
+docs/cycles/_selftest/
+docs/cycles/*/playtest*/*.json
+.claude/worktrees/

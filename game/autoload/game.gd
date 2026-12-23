@@ -1,9 +1,11 @@
 extends Node
 ## 持有当前 RunState，负责场景切换与存档。场景之间不直接互相引用。
 
-const SAVE_PATH := "user://save.json"
+## 存档目录默认 user://；设环境变量 SHENTREE_SAVE_DIR 可改到别处（自动化工具 / agent 用，避免覆盖玩家存档、允许并行）。
+static var DATA_DIR: String = _data_dir()
+var SAVE_PATH: String = DATA_DIR.path_join("save.json")
 ## 多局之间的收藏与解锁。
-const PROFILE_PATH := "user://profile.json"
+var PROFILE_PATH: String = DATA_DIR.path_join("profile.json")
 const SCENES := {
 	&"menu": "res://scenes/menu/menu.tscn",
 	&"season": "res://scenes/season/season.tscn",
@@ -13,7 +15,7 @@ const SCENES := {
 	&"event": "res://scenes/event/event.tscn",
 }
 
-const SETTINGS_PATH := "user://settings.cfg"
+var SETTINGS_PATH: String = DATA_DIR.path_join("settings.cfg")
 const SFX := [&"place", &"prune", &"pulse", &"tip", &"click", &"win", &"lose",
 	&"slam", &"boom", &"pattern", &"chord", &"overkill", &"goal", &"flow", &"draw", &"reward", &"banner", &"season", &"shatter"]
 ## 音乐与环境音：按季节 / 天灾 / 场景选曲（文件在 assets/music、assets/ambience，由 tools/audio/synth_audio.py 合成）。
@@ -48,6 +50,14 @@ var _players: Array[AudioStreamPlayer] = []
 var _wiping: bool = false
 
 
+static func _data_dir() -> String:
+	var d := OS.get_environment("SHENTREE_SAVE_DIR")
+	if d == "":
+		return "user://"
+	DirAccess.make_dir_recursive_absolute(d)
+	return d
+
+
 func _ready() -> void:
 	get_tree().root.theme = Palette.make_theme()
 	RenderingServer.set_default_clear_color(Palette.PAPER)
@@ -74,6 +84,14 @@ func _ready() -> void:
 		_amb.append(a)
 	apply_volumes()
 	_add_paper_overlay()
+	# 叶形光标；按钮（含手牌）悬停时换成「指点」那片赭金叶子
+	LeafCursor.install()
+	get_tree().node_added.connect(_on_node_added)
+
+
+func _on_node_added(n: Node) -> void:
+	if n is BaseButton and n.mouse_default_cursor_shape == Control.CURSOR_ARROW:
+		n.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
 ## 三条总线：音乐、环境音、音效，都送进 Master。

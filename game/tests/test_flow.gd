@@ -142,6 +142,23 @@ func test_add_port_in_chosen_direction() -> void:
 	check(Growth.targets_for(s.tree, &"stem", s.ctx()).has(a.key + Hex.DIRS[2]), "new port is growable")
 
 
+## 回归保护：末端牌（没有芽点）也能在集市加芽点。
+func test_add_port_on_end_card() -> void:
+	var s := _bare_run()
+	s.phase = RunState.Phase.MARKET
+	s.sap = 20
+	var a := Growth.place(s.tree, &"fruit", Hex.DIRS[1], _t([Vector2i.ZERO], 1))
+	check(Growth.ports_of(a).is_empty(), "end card has no port")
+	var dirs := Growth.free_port_dirs(a)
+	check(not dirs.is_empty(), "end card can still take a port")
+	check(s.can_add_port(a.key, dirs[0]), "can add port on end card")
+	check(s.add_port(a.key, dirs[0]), "add port")
+	check_eq(s.sap, 20 - Rules.PORT_PRICE)
+	check_eq(Rules.PORT_PRICE, 4)
+	s.phase = RunState.Phase.PLAY
+	check(Growth.targets_for(s.tree, &"stem", s.ctx()).has(a.key + Hex.DIRS[dirs[0]]), "port on end card is growable")
+
+
 # ---------- 器物槽 ----------
 
 func test_relic_slots_buy_sell() -> void:

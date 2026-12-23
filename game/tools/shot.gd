@@ -62,6 +62,10 @@ func _run(scene: String, out: String, turns: int, run_seed: int) -> void:
 		game.run.sap = 30
 		game.run.relics.append(&"dew")
 		game.run._open_market()
+	# sap=N：截图前改成 N 养分（集市里看买得起 / 买不起两种价签）
+	for x in OS.get_cmdline_user_args():
+		if x.begins_with("sap="):
+			game.run.sap = int(x.substr(4))
 	var path: String = game.SCENES[StringName(scene)]
 	change_scene_to_file(path)
 	for i in 20:
@@ -71,6 +75,13 @@ func _run(scene: String, out: String, turns: int, run_seed: int) -> void:
 		var t0 := Time.get_ticks_msec()
 		while Time.get_ticks_msec() - t0 < 520:
 			await process_frame
+	elif OS.get_cmdline_user_args().has("prune") and current_scene.has_method("_toggle_prune"):
+		# prune：进入修剪模式（看小标签与推荐描边）；再加 hover 把鼠标停在推荐格上（看悬停提示）
+		current_scene._toggle_prune()
+		var pb = current_scene.board
+		if pb.prune_best != pb.NO_CELL and OS.get_cmdline_user_args().has("hover"):
+			pb.hover = pb.prune_best
+			current_scene._on_cell_hovered(pb.prune_best)
 	elif current_scene.has_method("_select") and game.run.hand.size() > 0 and game.run.can_play(0):
 		current_scene._select(0)
 	if OS.get_cmdline_user_args().has("starter") and current_scene.has_method("_pick_starter"):

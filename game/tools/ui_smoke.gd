@@ -5,6 +5,8 @@ extends SceneTree
 var game
 var easy := false
 var events_seen := 0
+var auto_tried := false
+var auto_report := "连续脉动：未触发"
 
 
 func _initialize() -> void:
@@ -57,13 +59,18 @@ func _go(runs: int) -> void:
 							break
 					game.goto(&"market")
 				"Season":
-					_play_season_step(sc)
+					if not auto_tried and game.run.phase == RunState.Phase.PLAY and game.run.turn == 1:
+						auto_tried = true
+						await _auto_pulse_check(sc)
+					else:
+						_play_season_step(sc)
 				_:
 					game.goto(&"season")
 			await _settle()
 		summary.append("seed %d: %s 第%d年 %s 累计 %d 器物 %d 树 %d" % [100 + r, RunState.Phase.keys()[game.run.phase],
 			game.run.year, Rules.season_name(game.run.season), game.run.score, game.run.relics.size(), game.run.tree.size()])
 	summary.append("事件页：%d 次" % events_seen)
+	summary.append(auto_report)
 	for l in summary:
 		print(l)
 	game.clear_save()
@@ -126,6 +133,38 @@ func _play_season_step(sc) -> void:
 	if easy and s.turn == s.turns_this_season():
 		s.score = maxi(s.score, s.target())
 	sc._end_turn()
+
+
+## 连续脉动到季末：把手牌、牌库、弃牌移出（手牌全部打不出、也抽不到），点印章旁的按钮，确认它一路脉动到季末。
+## 减少动效时整个过程不应等待任何一帧（没有动画）。
+func _auto_pulse_check(sc) -> void:
+	var s: RunState = game.run
+	s.exhausted.append_array(s.hand)
+	s.exhausted.append_array(s.deck)
+	s.exhausted.append_array(s.discard)
+	s.hand.clear()
+	s.hand_fresh.clear()
+	s.deck.clear()
+	s.discard.clear()
+	s.ignore_targets = true
+	sc._refresh()
+	if not sc.b_auto.visible:
+		auto_report = "连续脉动：FAIL 按钮没有出现"
+		s.ignore_targets = false
+		return
+	var label: String = sc.b_auto.text
+	var turns := s.turns_this_season()
+	var f0 := Engine.get_process_frames()
+	var presses := 0
+	while s.phase == RunState.Phase.PLAY and presses < 10:
+		presses += 1
+		await sc._on_auto_pressed()
+	var frames := Engine.get_process_frames() - f0
+	s.ignore_targets = false
+	var ok := s.phase != RunState.Phase.PLAY and s.phase != RunState.Phase.DISCARD
+	var still := "" if not game.reduce_motion else ("，无动画" if frames == 0 else "，FAIL 减少动效时仍等待了 %d 帧" % frames)
+	auto_report = "连续脉动：%s「%s」点了 %d 次，%d 回合后%s%s" % ["" if ok else "FAIL ", label, presses, turns,
+		"到了季末（%s）" % RunState.Phase.keys()[s.phase] if ok else "没到季末", still]
 
 
 func _shop(sc) -> void:

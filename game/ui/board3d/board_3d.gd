@@ -1391,6 +1391,9 @@ func _process(dt: float) -> void:
 
 ## 预览地块：悬停可放置格时，一块半透明的地块浮在格子上方。
 var _ghost_mat: ShaderMaterial
+const GHOST_GLOW_COLOR := Color(0.95, 0.76, 0.40)
+const GHOST_ALERT_COLOR := Color(0.95, 0.18, 0.10)
+const GHOST_ALERT_TINT := Color(1.0, 0.72, 0.66)
 
 
 func _update_ghost() -> void:
@@ -1411,6 +1414,10 @@ func _update_ghost() -> void:
 		_ghost_type = gt
 		_piece_root.add_child(_ghost)
 	_ghost.visible = true
+	# 描红：放下去会封死整棵树
+	_ghost_mat.set_shader_parameter("glow", 1.6 if ghost_alert else 0.8)
+	_ghost_mat.set_shader_parameter("glow_color", GHOST_ALERT_COLOR if ghost_alert else GHOST_GLOW_COLOR)
+	_ghost_mat.set_shader_parameter("modulate", GHOST_ALERT_TINT if ghost_alert else Color.WHITE)
 	var bob := 0.04 * sin(_clock * 3.0) if not Game.reduce_motion else 0.0
 	_ghost.position = _wpos(hover, 0.22 + bob)
 
@@ -1609,6 +1616,25 @@ func _draw() -> void:
 			draw_polyline(wp, Color(Palette.TERRA, 0.55 + 0.35 * breathe), 3.0 * k, true)
 			_pill(center_of(c) + Vector2(0, s * 0.55), String(warn[c]), int(13 * k), Color.WHITE, Color(Palette.TERRA, 0.92))
 
+	# ---------- 修剪预览：每个候选格的「−损失 / +芽点」小标签，推荐格加描边 ----------
+	if anim_t < 0.0:
+		for c in prune_tags:
+			if not t.has(c) or c == prune_best:
+				continue
+			var tag := String(prune_tags[c])
+			var fg := Palette.TERRA.darkened(0.05) if tag.begins_with("−") else Palette.OLIVE.darkened(0.15)
+			_pill(center_of(c) + Vector2(0, -s * 0.95), tag, int(12 * k), fg, Color(Palette.SHEET, 0.94 if c == hover else 0.82))
+		if prune_best != NO_CELL and t.has(prune_best):
+			var bp := _proj_hex(prune_best, 1.02, 0.02)
+			draw_colored_polygon(bp, Color(Palette.OCHRE, 0.16 + 0.10 * breathe))
+			bp.append(bp[0])
+			draw_polyline(bp, Color(Palette.OCHRE.lightened(0.15), 0.7 + 0.3 * breathe), 6.0 * k, true)
+			var top := center_of(prune_best) + Vector2(0, -s * 0.95)
+			if prune_tags.has(prune_best):
+				_pill(top, String(prune_tags[prune_best]), int(12 * k), Palette.INK, Color(Palette.SHEET, 0.96))
+				top.y -= 20.0 * k
+			_pill(top, "推荐" if prune_mode else "推荐修剪", int(13 * k), Color.WHITE, Color(Palette.OCHRE.darkened(0.1), 0.95))
+
 	# ---------- 悬停路径 ----------
 	if tracing:
 		_draw_trace3d(t, pulse, s, k, trace_reached)
@@ -1635,6 +1661,10 @@ func _draw() -> void:
 	# ---------- 悬停一张牌：信息卡 ----------
 	if anim_t < 0.0 and hover != NO_CELL and t.has(hover) and not prune_mode and gt == &"":
 		_draw_node_card(t.at(hover), pulse, k)
+
+	# ---------- 修剪空出的芽点冒出 ----------
+	if not _pops.is_empty():
+		_draw_bud_pops(s, k)
 
 
 
@@ -1701,6 +1731,17 @@ func _draw_diagram(t: TreeModel, pulse: Pulse.Result, k: float, a: float) -> voi
 			_text_outlined(title, p + Vector2(-hex_size * 0.55, hex_size * 0.5), ms, int(12 * k), Color(Palette.GOLD, a), halo)
 
 
+## 悬停卡片里「输出 / 流出 / 收获」那一行。数字一律走 Pulse.big()，后期不会露出 9 位原始整数。
+static func hover_flow_text(n: TreeNode, pulse: Pulse.Result) -> String:
+	if n.is_seed():
+		return "每次脉动输出 %s" % Pulse.big(pulse.out.get(n.key, 0) if pulse else 0)
+	if pulse == null:
+		return ""
+	if pulse.tips.has(n.key) and pulse.contrib.has(n.key):
+		return "末梢收获 %s" % Pulse.big(pulse.contrib[n.key])
+	return "流出 %s" % Pulse.big(pulse.out.get(n.key, 0))
+
+
 ## 悬停卡片：名字、类别、效果、本次流出 / 收获、年轮。
 func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 	var lines: Array = []   # [文本, 字号, 颜色, 字体]
@@ -1708,7 +1749,7 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 	var sk := maxf(1.0, k * 0.85)
 	if n.is_seed():
 		lines.append(["树心", int(20 * sk), Palette.INK, Palette.title()])
-		lines.append(["每次脉动输出 %d" % (pulse.out.get(n.key, 0) if pulse else 0), int(14 * sk), Palette.SOFT, body])
+		lines.append([hover_flow_text(n, pulse), int(14 * sk), Palette.SOFT, body])
 	else:
 		var def := n.def()
 		var col := Palette.card_color(def.color_key)
@@ -1716,20 +1757,26 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		if not def.family.is_empty():
 			col = Palette.family_color(def.families()[0])
 		lines.append([def.tag_line(), int(13 * sk), col.darkened(0.2), body])
-		lines.append([Pulse.effect_text(def, n) + "　" + def.desc, int(13 * sk), Palette.SOFT, body])
+		lines.append([Pulse.effect_text(def, n) + "　" + def.desc, int(13 * sk), Palette.SOFT, body, true])
 		if pulse:
-			if pulse.tips.has(n.key) and pulse.contrib.has(n.key):
-				lines.append(["末梢收获 %s" % Pulse.big(pulse.contrib[n.key]), int(15 * sk), Palette.TERRA, body])
-			else:
-				lines.append(["流出 %d" % pulse.out.get(n.key, 0), int(15 * sk), Palette.INK, body])
+			var harvest := pulse.tips.has(n.key) and pulse.contrib.has(n.key)
+			lines.append([hover_flow_text(n, pulse), int(15 * sk), Palette.TERRA if harvest else Palette.INK, body])
 		if not n.marks.is_empty():
 			lines.append(["年轮：" + "、".join(n.marks.map(func(m): return Rules.mark_name(m))), int(13 * sk), Palette.GOLD.darkened(0.2), body])
+	# 长说明折行，卡片不再横跨半个牌桌，才放得进光标格旁边
+	var wrap_w := 300.0 * sk
 	var w := 0.0
 	var h := 14.0
 	for l in lines:
 		var f: Font = l[3]
-		w = maxf(w, f.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1]).x)
-		h += l[1] + 6.0
+		if l.size() > 4:
+			var ms := f.get_multiline_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, wrap_w, l[1])
+			l.append(ms.y)
+			w = maxf(w, ms.x)
+			h += ms.y + 6.0
+		else:
+			w = maxf(w, f.get_string_size(l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1]).x)
+			h += l[1] + 6.0
 	w += 26.0
 	# 左侧一幅清晰的牌面插画（2D 原图，不依赖 3D 采样）
 	var art: Texture2D = null if n.is_seed() else CardArt.texture(n.def().art_id())
@@ -1738,10 +1785,7 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		h = maxf(h, 150.0 * sk)
 		art_w = (h - 16.0) * 0.72
 		w += art_w + 10.0
-	var anchor := _proj(_wpos(n.key, standee_height(n) + 0.2))
-	var rect := Rect2(anchor + Vector2(-w * 0.5, -h - 18.0), Vector2(w, h))
-	rect.position.x = clampf(rect.position.x, 8.0, size.x - w - 8.0)
-	rect.position.y = maxf(8.0, rect.position.y)
+	var rect := _node_card_rect(n, Vector2(w, h))
 	draw_rect(Rect2(rect.position + Vector2(4, 5), rect.size), Color(Palette.INK, 0.35))
 	draw_rect(rect, Color(Palette.SHEET, 0.97))
 	draw_rect(rect, Palette.INK, false, 1.5)
@@ -1754,9 +1798,44 @@ func _draw_node_card(n: TreeNode, pulse: Pulse.Result, k: float) -> void:
 		tx += art_w + 6.0
 	var y := rect.position.y + 8.0
 	for l in lines:
+		if l.size() > 4:
+			draw_multiline_string(l[3], Vector2(tx, y + l[3].get_ascent(l[1])), l[0], HORIZONTAL_ALIGNMENT_LEFT, wrap_w, l[1], -1, l[2])
+			y += l[5] + 6.0
+			continue
 		y += l[1]
 		draw_string(l[3], Vector2(tx, y), l[0], HORIZONTAL_ALIGNMENT_LEFT, -1, l[1], l[2])
 		y += 6.0
+
+
+## 信息卡放在哪：先放在光标格背离树心的一侧（不挡住树的中部），放不下就换对侧、上方、下方；
+## 任何情况下都不盖住光标所在的格子和它的立牌。
+func _node_card_rect(n: TreeNode, sz: Vector2) -> Rect2:
+	var cell := Rect2(_proj(_wpos(n.key, standee_height(n) + 0.2)), Vector2.ZERO)
+	for p in _proj_hex(n.key, 1.0, 0.0):
+		cell = cell.expand(p)
+	cell = cell.grow(6.0)
+	var mid := cell.get_center()
+	var gap := 14.0
+	var right := Vector2(cell.end.x + gap, mid.y - sz.y * 0.5)
+	var left := Vector2(cell.position.x - gap - sz.x, mid.y - sz.y * 0.5)
+	var above := Vector2(mid.x - sz.x * 0.5, cell.position.y - gap - sz.y)
+	var below := Vector2(mid.x - sz.x * 0.5, cell.end.y + gap)
+	var away_right := mid.x >= _proj(_wpos(TreeModel.SEED_KEY, 0.0)).x
+	var order := [right, left, above, below] if away_right else [left, right, above, below]
+	var screen := Rect2(Vector2(8, 8), size - sz - Vector2(16, 16))
+	var safe := Rect2(Vector2(margins.x, 8), Vector2(size.x - margins.x - margins.z, size.y - 16))
+	var fallback := Rect2()
+	for pos in order:
+		var r := Rect2(pos.clamp(screen.position, screen.end), sz)
+		if r.intersects(cell):
+			continue
+		if safe.encloses(r):
+			return r
+		if fallback.size == Vector2.ZERO:
+			fallback = r
+	if fallback.size != Vector2.ZERO:
+		return fallback
+	return Rect2(above.clamp(screen.position, screen.end), sz)
 
 
 func _draw_trace3d(t: TreeModel, pulse: Pulse.Result, s: float, k: float, trace_reached: float) -> void:

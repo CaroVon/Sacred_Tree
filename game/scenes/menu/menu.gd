@@ -129,13 +129,27 @@ func _ready() -> void:
 	bq.visible = not OS.has_feature("web")  # 网页里关不掉标签页，按钮没有意义
 	first.grab_focus.call_deferred()
 
+	# 底部说明：压在石板背景上读不出，垫一块深色半透明衬底，奶白字
+	var sign_box := PanelContainer.new()
+	var ssb := StyleBoxFlat.new()
+	ssb.bg_color = Color(Palette.INK, 0.78)
+	ssb.border_color = Color(Palette.GOLD, 0.55)
+	ssb.border_width_top = 1
+	ssb.border_width_bottom = 1
+	ssb.content_margin_left = 16
+	ssb.content_margin_right = 16
+	ssb.content_margin_top = 6
+	ssb.content_margin_bottom = 7
+	sign_box.add_theme_stylebox_override("panel", ssb)
+	sign_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(sign_box)
 	var sign := Label.new()
-	sign.text = "一局三年 · 每年春夏秋冬加一场天灾 · 三年之后神树成年    v%s 预览版" % ProjectSettings.get_setting("application/config/version", "0.1")
+	sign.text = "一局三年 · 每年春夏秋冬加一场天灾 · 三年之后神树成年\nv%s 预览版" % ProjectSettings.get_setting("application/config/version", "0.1")
 	sign.theme_type_variation = &"SoftLabel"
-	sign.add_theme_font_size_override("font_size", 15)
-	sign.add_theme_color_override("font_color", Palette.INK.lightened(0.2))
+	sign.add_theme_font_size_override("font_size", 18)
+	sign.add_theme_color_override("font_color", Palette.CREAM)
 	sign.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(sign)
+	sign_box.add_child(sign)
 
 	# 入场：题名纸片从下方浮上来
 	if not Game.reduce_motion:
@@ -225,7 +239,7 @@ func _pick_starter() -> void:
 		b.add_child(v)
 		var art := ArtView.new()
 		art.mode = 1
-		art.art_id = StringName("relic_cut_" + String(st.relic)) if st.relic != &"" and CardArt.has(StringName("relic_cut_" + String(st.relic))) else &"tree"
+		art.art_id = CardArt.relic_art(st.relic) if st.relic != &"" and CardArt.has(CardArt.relic_art(st.relic)) else &"tree"
 		art.custom_minimum_size = Vector2(0, 90)
 		v.add_child(art)
 		var n := Label.new()
@@ -241,6 +255,9 @@ func _pick_starter() -> void:
 		v.add_child(fam)
 		var d := Label.new()
 		d.text = st.desc if open else "未解锁：" + Game.profile.unlock_hint_starter(id)
+		var fam_note := locked_family_note(st.families, func(f): return f == &"wood" or Game.profile.has_family(f))
+		if open and fam_note != "":
+			d.text += "\n" + fam_note
 		d.theme_type_variation = &"SoftLabel"
 		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		d.add_theme_font_size_override("font_size", 15)
@@ -293,3 +310,16 @@ func _btn(parent: Node, text: String, primary: bool) -> Button:
 		b.theme_type_variation = &"PrimaryButton"
 	parent.add_child(b)
 	return b
+
+
+## 启程者卡片：流派还没解锁时说明白——起手牌组里自带的牌照常能用，只是选牌和集市里还不会出现。
+## 全部已解锁时返回空串。
+static func locked_family_note(families: Array, unlocked: Callable) -> String:
+	var names: Array[String] = []
+	for f in families:
+		if not unlocked.call(f):
+			names.append(CardDef.FAMILY_NAMES.get(f, String(f)))
+	if names.is_empty():
+		return ""
+	var n := "、".join(names)
+	return "（%s未解锁：起手自带的%s牌照常能用，但选牌和集市里还不会出现%s牌。）" % [n, n, n]

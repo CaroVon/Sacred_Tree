@@ -4,11 +4,16 @@ extends Control
 var run: RunState
 var sel: int = -1
 var prune_mode: bool = false
+## 疏枝模式：点一张手牌弃掉（卡死时的出口）。
+var shed_mode: bool = false
 ## 移栽模式：先点要挪的牌（transplant_from），再点新位置。
 var transplant_mode: bool = false
 var transplant_from: Vector2i = BoardView.NO_CELL
 var flash: Dictionary = {}
 var _hand_sig: String = ""
+## 修剪决策预览的缓存（RunState.prune_advice() 要逐格试剪，局面不变就不重算）。
+var _advice: Array = []
+var _advice_sig: String = ""
 
 var board: BoardView
 var hint: Label
@@ -39,13 +44,29 @@ var lbl_pulse: Label
 var lbl_sap: Label
 var lbl_piles: Label
 var lbl_acts: Label
+## 常驻「空芽点 N」（按茎来数，与 run.free_buds() 一致；N<=1 变琥珀色）。
+var lbl_buds: Label
 var lbl_heat: Label
 var lbl_res: Label
 var b_end: SealButton
 var b_prune: Button
 var b_redraw: Button
+var b_shed: Button
 var b_harvest: Button
 var b_transplant: Button
+## 连续脉动到季末：印章旁的按钮与说明（见 AutoPulse）。
+var b_auto: Button
+var lbl_auto: Label
+## lbl_auto 的衬纸（显隐跟着它走）
+var auto_note: PrintBox
+var _auto_running := false
+## 正在由连续脉动调用 _end_turn（其余时候连续脉动期间的结束回合输入一律忽略）。
+var _auto_step := false
+var _auto_cancel := false
+## 还有出口时第一次点击只提示出口；再点一次才开始。
+var _auto_armed := false
+var _auto_key := ""
+var _auto_totals: Array[int] = []
 var log_box: VBoxContainer
 ## 器物栏（顶栏里的一排器物图标）。
 var relic_bar: RelicBar
@@ -217,6 +238,10 @@ func _build() -> void:
 	sv.add_child(bar)
 	lbl_sap = _row(sv, "养分储备", "")[1]
 	lbl_acts = _row(sv, "可放 / 剪 / 移栽", "")[1]
+	var buds_row := _row(sv, "空芽点", "")
+	lbl_buds = buds_row[1]
+	buds_row[0].tooltip_text = "树上空着、还能长新牌的芽点数（按一张普通的茎来数；有深度要求的牌能放的位置可能更少）。\n降到 0 时手牌就放不上去了，只能靠修剪、移栽、重抽或疏枝腾出位置。"
+	buds_row[0].mouse_filter = Control.MOUSE_FILTER_STOP
 	var heat_row := _row(sv, "火候 / 已燃烧", "")
 	lbl_heat = heat_row[1]
 	heat_row[0].tooltip_text = "火候：每有一张牌离开牌桌（修剪、冬季枯萎、天灾、祭坛）就 +1，整局累积不清零。熔炉流派的牌按火候翻倍。"
@@ -270,26 +295,16 @@ func _build() -> void:
 	relic_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(relic_bar)
 	hint_box = PanelContainer.new()
-	var hsb := StyleBoxFlat.new()
-	hsb.bg_color = Color(Palette.SHEET, 0.92)
-	hsb.border_color = Color(Palette.OCHRE, 0.8)
-	hsb.border_width_top = 1
-	hsb.border_width_bottom = 1
-	hsb.content_margin_left = 18
-	hsb.content_margin_right = 18
-	hsb.content_margin_top = 5
-	hsb.content_margin_bottom = 5
-	hint_box.add_theme_stylebox_override("panel", hsb)
 	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	top.add_child(hint_box)
 	hint = Label.new()
 	hint.theme_type_variation = &"SoftLabel"
-	hint.add_theme_color_override("font_color", Palette.INK)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(900, 0)
+	hint.custom_minimum_size = Vector2(820, 0)
 	hint_box.add_child(hint)
+	_set_hint_level(HintLevel.NORMAL)
 
 	# ---------- 右上：小按钮 ----------
 	var tr := HBoxContainer.new()
@@ -332,19 +347,7 @@ func _build() -> void:
 	rl.add_theme_color_override("font_color", Palette.INK)
 	rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rl.custom_minimum_size = Vector2(420, 0)
-	rl.text = "· 树心每次脉动输出：春 1、夏 2、秋 4、冬 8（第 y 年再 ×y）。
-· 选一张手牌（或拖到牌桌），虚线格就是可以接上的位置。每回合最多放 %d 张。
-· 养分沿枝干流动，遇到分叉就复制；所有末梢相加就是得分。
-· 花给相邻的其他末梢加养分；藤把挨着的末梢嫁接起来，养分相乘。
-· 修剪剪掉一张牌和它后面的所有枝（每回合 %d 次），剪下的牌回到手牌，下回合可再打出；手牌超过上限要弃牌。
-· 移栽把一张牌连同后面的枝整体挪到别的芽点（每回合 %d 次），成熟度保留。
-· 本季累计达标后可以提前收获，剩余每回合得 %d 养分。每季结束都会进集市。
-· 牌型：长茎（末梢深度 ≥6）该末梢 ×2；星芒（一张牌长出 3 条子枝）流出 ×2；闭环（藤的父牌同源）×2；对称 总分 ×1.5。
-· 牌桌：滚轮或触控板捏合缩放，右键拖动平移，双击右键或 F 复位。牌桌每年外扩一圈，树心每年多长 1 个芽点。
-· 树长满、没有空芽点时：修剪腾地方、移栽换方向，或在集市给牌加芽点。
-· 每季超过目标 10 倍、100 倍、1000 倍，各多得 %d 养分。
-· 地块：%s。
-· 快捷键：1–9 选牌，空格脉动，G 收获，P 修剪，T 移栽，R 重抽，按住 Tab 图解，L 记录，H 规则，Esc 取消。" % [Rules.PLAYS, Rules.PRUNES, Rules.TRANSPLANTS, Rules.HARVEST_SAP_PER_TURN, Rules.OVERKILL_SAP, Land.legend()]
+	rl.text = Rules.help_text()
 	rules_panel.add_child(rl)
 
 	# ---------- 右列：预计脉动 + 印章按钮 + 工具 ----------
@@ -381,6 +384,21 @@ func _build() -> void:
 	b_end.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b_end.pressed.connect(_end_turn)
 	right.add_child(b_end)
+	b_auto = _button(right, "连续脉动到季末")
+	b_auto.pressed.connect(_on_auto_pressed)
+	b_auto.visible = false
+	# 连续脉动的说明：放在右栏正常布局流里（衬纸 + 墨色字），出现时把下面的按钮往下推
+	auto_note = _panel(right)
+	auto_note.padding = 8
+	auto_note.bg = Palette.CREAM
+	auto_note.visible = false
+	lbl_auto = Label.new()
+	lbl_auto.add_theme_color_override("font_color", Palette.INK)
+	lbl_auto.add_theme_font_size_override("font_size", 15)
+	lbl_auto.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl_auto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_auto.custom_minimum_size = Vector2(RIGHT_W - 2 * auto_note.padding, 0)
+	auto_note.add_child(lbl_auto)
 	b_harvest = _button(right, "提前收获　[G]")
 	b_harvest.pressed.connect(_harvest)
 	b_harvest.tooltip_text = "本季已达标时可以直接结束本季，剩余每回合折算 %d 养分。" % Rules.HARVEST_SAP_PER_TURN
@@ -392,6 +410,10 @@ func _build() -> void:
 	b_transplant.tooltip_text = "把一张牌连同它后面的枝整体挪到另一个空芽点，保留成熟度。每回合 %d 次。" % Rules.TRANSPLANTS
 	b_redraw = _button(right, "重抽手牌（%d 养分）　[R]" % Rules.REDRAW_COST)
 	b_redraw.pressed.connect(_redraw)
+	b_shed = _button(right, "疏枝　[S]")
+	b_shed.pressed.connect(_toggle_shed)
+	b_shed.tooltip_text = "手牌全部打不出时可用，每季 1 次：弃掉 1 张手牌，得 %d 养分，并获得本回合 1 次免费修剪（这次修剪没有堆肥桶加成）。" % Rules.SHED_SAP
+	b_shed.visible = false
 
 	# ---------- 下方：牌库 / 弃牌堆 / 手牌 ----------
 	deck_pile = PileView.new()
@@ -415,6 +437,7 @@ func _build() -> void:
 	hand_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hand_view.card_pressed.connect(_select)
 	hand_view.card_drag_started.connect(_on_drag_started)
+	hand_view.aim_board = board
 	add_child(hand_view)
 	resized.connect(_place_piles)
 	_place_piles.call_deferred()
@@ -559,6 +582,7 @@ func _refresh() -> void:
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
 	board.ctx = run.ctx()
 	board.set_state(run.tree, res, _targets(), prune_mode or (transplant_mode and transplant_from == BoardView.NO_CELL), flash)
 	if transplant_mode and transplant_from != BoardView.NO_CELL:
@@ -571,6 +595,7 @@ func _refresh() -> void:
 		for c in run.last_calamity_hit:
 			warn[c] = Cards.calamity(run.calamity).display_name
 	board.warn = warn
+	_refresh_prune_advice()
 
 	lbl_season.text = run.season_label()
 	lbl_turn.text = "回合 %d/%d" % [mini(run.turn, run.turns_this_season()), run.turns_this_season()]
@@ -578,7 +603,7 @@ func _refresh() -> void:
 	lbl_score.text = "%s / %s" % [Pulse.big(shown), Pulse.big(run.target() if _score_shown < 0 else _score_target)]
 	bar.max_value = run.target() if _score_shown < 0 else _score_target
 	bar.value = mini(shown, int(bar.max_value))
-	_set_num(lbl_pulse, res.total)
+	_pulse_num(res.total)
 	if run.is_calamity():
 		var cd := Cards.calamity(run.calamity)
 		lbl_trait.text = "天灾：%s——%s" % [cd.display_name, cd.desc]
@@ -605,6 +630,11 @@ func _refresh() -> void:
 	lbl_sap.text = str(run.sap)
 	lbl_piles.text = "%d / %d" % [run.deck.size(), run.discard.size()]
 	lbl_acts.text = "%d / %d / %d" % [run.plays, run.prunes, run.transplants]
+	var buds := run.free_buds()
+	lbl_buds.text = str(buds)
+	var buds_col := Palette.OCHRE.darkened(0.1) if buds <= 1 else Palette.INK
+	for l: Label in [lbl_buds, lbl_buds.get_parent().get_child(0)]:
+		l.add_theme_color_override("font_color", buds_col)
 	lbl_heat.text = "%d / %d" % [run.heat, run.burned_total]
 	lbl_heat.get_parent().visible = run.heat > 0 or res.family_counts.has(&"forge")
 	_refresh_resonance(res)
@@ -621,6 +651,11 @@ func _refresh() -> void:
 	b_transplant.text = "取消移栽　[T]" if transplant_mode else "移栽　[T]"
 	b_transplant.theme_type_variation = &"ActiveButton" if transplant_mode else &""
 	b_redraw.disabled = not run.can_redraw() or (tut != null and not tut.is_free())
+	if shed_mode and not run.can_shed():
+		shed_mode = false
+	b_shed.visible = tut == null and (run.can_shed() or shed_mode)
+	b_shed.text = "取消疏枝　[S]" if shed_mode else "疏枝（本季 1 次）　[S]"
+	b_shed.theme_type_variation = &"ActiveButton" if shed_mode else &"PrimaryButton"
 	# 手牌全都打不出去：把修剪、移栽亮出来
 	if run.hand_stuck() and tut == null:
 		if not prune_mode and not b_prune.disabled:
@@ -630,6 +665,7 @@ func _refresh() -> void:
 
 	_refresh_hand()
 	_refresh_hint()
+	_refresh_auto()
 	if tut:
 		_refresh_tutorial()
 
@@ -672,10 +708,13 @@ func _refresh_hand() -> void:
 	var discarding := run.phase == RunState.Phase.DISCARD
 	for ch in hand_view.cards():
 		var can := not _targets_of(ch.index).is_empty()
-		ch.disabled = not can and not discarding
+		ch.disabled = not can and not discarding and not shed_mode
 		ch.selected = ch.index == sel
 		if discarding:
 			ch.note = "点击弃掉"
+			ch.note_alert = true
+		elif shed_mode:
+			ch.note = "点击疏枝：弃掉换 %d 养分" % Rules.SHED_SAP
 			ch.note_alert = true
 		elif run.is_fresh(ch.index):
 			ch.note = "刚剪下：下回合可用"
@@ -690,23 +729,94 @@ func _refresh_hand() -> void:
 	b_end.urge = run.phase == RunState.Phase.PLAY and (run.plays <= 0 or hand_view.cards().all(func(c): return c.disabled))
 
 
+## 提示丝带的三档：普通说明 / 琥珀提示（同一季第一次卡死）/ 关键警告（再次卡死、季末枯萎、放下后封死芽点这类会直接输分的情况）。
+enum HintLevel { NORMAL, CAUTION, WARN }
+var hint_level: int = -1
+## 卡死提示的分档计数（同一季第一次琥珀、第二次起红色）。
+var stuck_alert := StuckAlert.new()
+
+
+## 设置提示丝带的文字和档位。警告档用赭红底、奶白粗字、字号 +2，一眼能和普通说明区分。
+func _set_hint(text: String, level: int = HintLevel.NORMAL) -> void:
+	hint.text = text
+	_set_hint_level(level)
+
+
+func _set_hint_level(level: int) -> void:
+	if level == hint_level:
+		return
+	hint_level = level
+	var warn := level == HintLevel.WARN
+	var caution := level == HintLevel.CAUTION
+	var strong := warn or caution
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = hint_bg_color(level)
+	sb.border_color = Palette.GOLD if warn else (Palette.GOLD.darkened(0.15) if caution else Color(Palette.OCHRE, 0.9))
+	sb.border_width_top = 2 if strong else 1
+	sb.border_width_bottom = 2 if strong else 1
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 7 if strong else 6
+	sb.content_margin_bottom = 7 if strong else 6
+	if strong:
+		sb.shadow_color = Color(Palette.INK, 0.35 if warn else 0.22)
+		sb.shadow_size = 6
+	hint_box.add_theme_stylebox_override("panel", sb)
+	hint.add_theme_color_override("font_color", Palette.CREAM if warn else Palette.INK)
+	hint.add_theme_font_override("font", Palette.body() if strong else Palette.caption())
+	hint.add_theme_font_size_override("font_size", 22 if strong else 19)
+
+
+## 各档底色：普通米色纸 / 琥珀 / 赭红。
+static func hint_bg_color(level: int) -> Color:
+	match level:
+		HintLevel.WARN:
+			return Color(Palette.TERRA.darkened(0.12), 0.96)
+		HintLevel.CAUTION:
+			return Color(Palette.OCHRE.lightened(0.28), 0.97)
+	return Color(Palette.SHEET, 0.96)
+
+
+## 提示条悬停说明：有内容时才接收鼠标，避免挡住下面的牌桌。
+func _set_hint_tooltip(text: String) -> void:
+	if hint_box.tooltip_text == text:
+		return
+	hint_box.tooltip_text = text
+	hint_box.mouse_filter = Control.MOUSE_FILTER_IGNORE if text == "" else Control.MOUSE_FILTER_STOP
+
+
 func _refresh_hint() -> void:
+	_set_hint_level(HintLevel.NORMAL)
+	_set_hint_tooltip("")
+	var stuck_nth := stuck_alert.observe(run.year * 10 + run.season, run.turn,
+		tut == null and run.phase == RunState.Phase.PLAY and run.hand_stuck())
 	if run.phase == RunState.Phase.DISCARD:
 		hint.text = "手牌超过上限 %d：点手牌弃掉，还需弃 %d 张。" % [run.hand_limit(), run.overflow()]
 	elif transplant_mode and transplant_from == BoardView.NO_CELL:
 		hint.text = "移栽模式：点一张牌，把它和它后面的枝一起挪走。"
 	elif transplant_mode:
 		hint.text = "移栽%s：点亮的格子是新位置（整段枝随新朝向旋转）。右键或 Esc 取消。" % _nm(run.tree.at(transplant_from))
+	elif shed_mode:
+		hint.text = "疏枝：点一张手牌弃掉，得 %d 养分，并获得本回合 1 次免费修剪。每季只能用 1 次。按 S 或 Esc 取消。" % Rules.SHED_SAP
 	elif prune_mode:
-		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。"
+		hint.text = "修剪模式：点一张牌，剪掉它和它后面的所有枝。标签是「脉动增减 / 空芽点增减」；「推荐」= 能打出的手牌最多，其次剪后能长出分叉，再其次脉动损失最小。"
 	elif sel >= 0:
 		hint.text = "选中%s：点亮的虚线格可以放。把鼠标移到格子上查看预计变化。" % Cards.get_def(run.hand[sel]).display_name
 	elif tut == null and run.hand_stuck():
-		hint.text = "手里的牌都打不出去：树上没有空芽点了。可以「修剪」一段收益低的枝腾出芽点、「移栽」换个方向，或者到集市给牌加芽点。"
+		# 提示条只留一行推荐；移栽、重抽、疏枝、集市加芽点放进悬停和右栏按钮高亮
+		var adv := _prune_advice() if run.can_prune() else []
+		var best := {}
+		if not adv.is_empty():
+			best = (adv[0] as Dictionary).duplicate()
+			best["name"] = _nm(run.tree.at(best.k))
+		hint.text = StuckAlert.banner_text(not best.is_empty(), best.get("live", false))
+		_set_hint_tooltip(StuckAlert.exits_tooltip(best, run.can_prune(), run.can_transplant(),
+			Rules.REDRAW_COST if run.can_redraw() else 0, Rules.SHED_SAP if run.can_shed() else 0))
+		_set_hint_level(HintLevel.WARN if StuckAlert.is_warning(stuck_nth) else HintLevel.CAUTION)
 	elif tut == null and run.phase == RunState.Phase.PLAY and run.turn >= 2 and run.score < run.target() and run.projected_total() < run.target():
 		hint.text = "照现在的预计，本季打完约 %s，还差 %s。再搭一个嫁接点、换上更强的末梢，或者花养分重抽。" % [Pulse.big(run.projected_total()), Pulse.big(run.target() - run.projected_total())]
 	elif tut == null and Rules.is_winter(run.season) and not run.wither_preview().is_empty():
-		hint.text = "冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size()
+		_set_hint("冬季：标着「季末枯萎」的 %d 个最老末梢会在季末离开牌桌（刻「坚韧」或移栽可以保住）。" % run.wither_preview().size(), HintLevel.WARN)
 	elif tut and _tut_action != "":
 		hint.text = "新手指导：" + _tut_action
 	else:
@@ -716,11 +826,16 @@ func _refresh_hint() -> void:
 # ---------- 输入 ----------
 
 func _select(i: int) -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if run.phase == RunState.Phase.DISCARD:
 		if run.discard_card(i):
 			Game.sfx(&"click", 0.8)
 			_hand_sig = ""
 			_after_action()
+		return
+	if shed_mode:
+		_shed(i)
 		return
 	Game.sfx(&"click", 1.2)
 	sel = -1 if sel == i else i
@@ -743,13 +858,15 @@ func _on_card_dropped(i: int, c: Vector2i) -> void:
 
 
 func _on_cell_clicked(c: Vector2i) -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if board.is_animating():
 		return
 	if transplant_mode:
 		if transplant_from == BoardView.NO_CELL:
 			if c != TreeModel.SEED_KEY and run.tree.has(c):
 				if run.transplant_targets(c).is_empty():
-					hint.text = "%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c))
+					_set_hint("%s没有可以挪去的位置（藤不能作为移栽的起点；子枝里有接到外面的藤也不行）。" % _nm(run.tree.at(c)))
 					return
 				transplant_from = c
 				Game.sfx(&"click", 1.1)
@@ -768,11 +885,13 @@ func _on_cell_clicked(c: Vector2i) -> void:
 	if prune_mode:
 		if tut and not tut.prune_allowed(run, c):
 			return
+		var buds0 := _open_bud_cells()
 		var gain := run.prune(c)
 		if gain >= 0:
 			Game.sfx(&"prune")
 			# 剪掉的枝头飘落叶子
 			Fx.falling_leaves(board, board.center_of(c))
+			_bud_gain_fx(c, buds0)
 			prune_mode = false
 			flash = {}
 			_after_action()
@@ -801,13 +920,24 @@ func _place(c: Vector2i) -> void:
 		_after_place_fx(c, res0, total0)
 
 
-## 放牌后的反馈：下次脉动预计的增减浮字；某个流派的共鸣升了一层时，横幅 + 和弦 + 该流派的牌一起亮。
+## 「下次脉动」变化的统一写法：总分在前，差值标 +N / −N。放牌悬停、放牌后的浮字都用它，
+## 和右栏「下次脉动预计」是同一个数（RunState.preview_place == 放下后的 preview().total）。
+## with_before：带上原来的分数（「44 → 52（+8）」）；否则只写新总分（「52（+8）」）。
+static func pulse_change_text(before: int, after: int, with_before: bool = true) -> String:
+	var d := after - before
+	var ds := "±0" if d == 0 else (("+%s" if d > 0 else "−%s") % Pulse.big(absi(d)))
+	if with_before:
+		return "%s → %s（%s）" % [Pulse.big(before), Pulse.big(after), ds]
+	return "%s（%s）" % [Pulse.big(after), ds]
+
+
+## 放牌后的反馈：浮字「下次脉动 52（+8）」；某个流派的共鸣升了一层时，横幅 + 和弦 + 该流派的牌一起亮。
 func _after_place_fx(c: Vector2i, res0: Dictionary, total0: int) -> void:
 	var pv := run.preview()
 	var d := pv.total - total0
 	if d != 0:
 		var at := board.global_position + board.center_of(c) + Vector2(0, -board.hex_size * 1.3)
-		_float_label(("预计 +%s" if d > 0 else "预计 −%s") % Pulse.big(absi(d)), at,
+		_float_label("下次脉动 " + pulse_change_text(total0, pv.total, false), at,
 			Palette.GOLD.lightened(0.35) if d > 0 else Palette.TERRA.lightened(0.2), 26, 40.0, 1.1)
 	for f in pv.resonance:
 		var tier: int = pv.resonance[f]
@@ -829,10 +959,13 @@ func _resonance_up(f: StringName, tier: int) -> void:
 
 
 func _on_cell_hovered(c: Vector2i) -> void:
+	_set_hint_level(HintLevel.NORMAL)
+	_set_hint_tooltip("")
 	var now := run.preview().total
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
 	board.set_trace(BoardView.NO_CELL)
 	board.set_chain("")
 	if transplant_mode:
@@ -843,7 +976,8 @@ func _on_cell_hovered(c: Vector2i) -> void:
 			board.highlight = Growth.subtree(run.tree, transplant_from)
 			var after := run.tree_after_transplant(transplant_from, c)
 			if after:
-				hint.text = "挪到这里：下次脉动 %s → %s" % [Pulse.big(now), Pulse.big(Pulse.resolve(after, run.ctx()).total)]
+				hint.text = "挪到这里：下次脉动 %s → %s，空芽点 %d → %d" % [Pulse.big(now), Pulse.big(Pulse.resolve(after, run.ctx()).total),
+					run.free_buds(), run.free_buds_of(after)]
 		board.queue_redraw()
 		return
 	if sel >= 0 and board.targets.has(c):
@@ -854,17 +988,20 @@ func _on_cell_hovered(c: Vector2i) -> void:
 			why = "新手指导这一步请按提示放在指定位置。"
 		hint.text = ("不能放在这里：" + why) if why != "" else "这里不能放。"
 	elif prune_mode and c != TreeModel.SEED_KEY and run.tree.has(c) and (tut == null or tut.prune_allowed(run, c)):
-		var pv := run.preview_prune(c)
-		if not pv.is_empty():
+		var a := _advice_at(c)
+		if not a.is_empty():
 			board.highlight = Growth.subtree(run.tree, c)
-			hint.text = "剪掉 %d 张，得 %d 养分；下次脉动 %s → %s" % [pv.count, pv.gain, Pulse.big(now), Pulse.big(pv.total)]
+			var buds: String = ("空出 %d 芽点" % a.buds_freed) if a.buds_freed > 0 else ("空芽点 %d→%d" % [a.buds_before, a.buds_after])
+			var when: String = "剪下的牌本回合就能再打" if a.live else "下回合 %d 张手牌可打出" % a.playable_next
+			hint.text = "剪掉 %d 张：脉动 %s→%s，养分 +%d，%s，%s%s%s" % [a.count, Pulse.big(a.before), Pulse.big(a.after),
+				a.gain, buds, when, "，能长出分叉" if a.fork_room else "", "（推荐）" if c == board.prune_best else ""]
 	elif run.tree.has(c) and not board.is_animating() and not prune_mode:
 		_show_flow(c)
 	else:
 		_refresh_hint()
 		var lt := run.tree.land_at(c)
 		if lt != Land.Type.PLAIN:
-			hint.text = "%s：%s" % [Land.name_of(lt), Land.desc_of(lt)]
+			_set_hint("%s：%s" % [Land.name_of(lt), Land.desc_of(lt)])
 	board.queue_redraw()
 
 
@@ -917,6 +1054,11 @@ func _left_col_bottom() -> float:
 	return bottom
 
 
+## 放牌预览里「被接上的末梢」那一句：说人话，不说「不再是末梢：树心 −1」。
+static func lost_tips_text(lost: Array[String]) -> String:
+	return "接上后%s不再计分（不再是末梢）：%s" % ["它" if lost.size() == 1 else "它们", "、".join(lost)]
+
+
 ## 悬停目标格：画预览牌，标出每个末梢收获的增减，并用一句话说清楚为什么。
 func _preview_placement(c: Vector2i, now: int) -> void:
 	var after_tree := run.tree_after_place(sel, c)
@@ -924,7 +1066,7 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 		return
 	board.ghost_type = run.hand[sel]
 	var before := board.pulse
-	var after := run.explained(after_tree)
+	var after := run.explained_place(sel, c)  # 已扣出牌费：B 就是放下后「下次脉动预计」显示的数
 	var gained: Array[String] = []
 	var lost: Array[String] = []
 	var d := {}
@@ -946,15 +1088,124 @@ func _preview_placement(c: Vector2i, now: int) -> void:
 	if not gained.is_empty():
 		parts.append("、".join(gained))
 	if not lost.is_empty():
-		parts.append("接上新牌后不再单独计分：" + "、".join(lost))
+		parts.append(lost_tips_text(lost))
 	var mult := ""
 	if after.total_mult != 1.0:
 		mult = "（整树 ×%s）" % Pulse.num(after.total_mult)
-	hint.text = "放在这里：下次脉动 %s → %s%s。%s" % [Pulse.big(now), Pulse.big(after.total), mult, "；".join(parts)]
+	# 空芽点变化：放下后归零、手里还有别的牌要长上树时，警告「封死整棵树」并把预览牌描红
+	var buds_now := run.free_buds()
+	var buds_after := run.free_buds_after(after_tree)
+	var buds := "空芽点 %d → %d" % [buds_now, buds_after]
+	var seal := buds_after == 0 and run.hand.size() > 1
+	board.ghost_alert = seal
+	var text := "放在这里：下次脉动 %s%s。%s" % [pulse_change_text(now, after.total), mult, "；".join(parts)]
+	if seal:
+		text = "注意：这会封死整棵树（%s）：之后只能靠修剪、移栽、重抽或疏枝。%s" % [buds, text]
+	else:
+		text += "%s%s。" % ["" if parts.is_empty() else "；", buds]
+	_set_hint(text, HintLevel.WARN if seal else HintLevel.NORMAL)
+
+
+## 修剪决策预览（教程里只保留允许剪的格子）；第一条是推荐格。局面不变时用缓存。
+func _prune_advice() -> Array:
+	var sig := "%d|%d|%d|%s|%s|%d|%d|%d|%d|%d" % [run.tree.size(), run.tree.next_order, run.turn, ",".join(run.hand.map(func(x): return String(x))),
+		str(run.hand_fresh), run.sap, run.prunes, run.next_tip_bonus, run.phase, run.season]
+	if sig != _advice_sig:
+		_advice_sig = sig
+		_advice = run.prune_advice()
+		if tut:
+			_advice = _advice.filter(func(a): return tut.prune_allowed(run, a.k))
+	return _advice
+
+
+func _advice_at(c: Vector2i) -> Dictionary:
+	for a in _prune_advice():
+		if a.k == c:
+			return a
+	return {}
+
+
+## 修剪模式：每个候选格浮出「−44 / +2芽」，推荐格加描边；手牌卡住时（不在修剪模式）也标出推荐格。
+func _refresh_prune_advice() -> void:
+	var tags := {}
+	var best := BoardView.NO_CELL
+	var stuck := tut == null and run.hand_stuck() and run.can_prune() and not transplant_mode and sel < 0
+	if prune_mode or stuck:
+		var adv := _prune_advice()
+		if not adv.is_empty():
+			best = adv[0].k
+		if prune_mode:
+			for a in adv:
+				tags[a.k] = _advice_tag(a)
+	board.prune_tags = tags
+	board.prune_best = best
+
+
+static func _advice_tag(a: Dictionary) -> String:
+	var l: int = a.loss
+	var b: int = a.buds_freed
+	var ls := ("−%s" % Pulse.big(l)) if l > 0 else (("+%s" % Pulse.big(-l)) if l < 0 else "±0")
+	var bs := ("+%d芽" % b) if b > 0 else (("−%d芽" % -b) if b < 0 else "±0芽")
+	return "%s / %s" % [ls, bs]
 
 
 func _nm(n: TreeNode) -> String:
 	return "树心" if n.is_seed() else n.def().display_name
+
+
+## 下次脉动预计：变大时数字跳一下；一下翻倍（或更多）时跳得更大、闪一下金色。
+func _pulse_num(value: int) -> void:
+	var old: int = lbl_pulse.get_meta(&"num", -1)
+	_set_num(lbl_pulse, value)
+	if old <= 0 or value <= old or Game.reduce_motion:
+		return
+	if value >= old * 2:
+		_punch(lbl_pulse, 1.5)
+		lbl_pulse.modulate = Color(1.35, 1.15, 0.7)
+		var tw := lbl_pulse.create_tween()
+		tw.tween_property(lbl_pulse, "modulate", Color.WHITE, 0.5).set_delay(0.1)
+	else:
+		_punch(lbl_pulse, 1.1)
+
+
+## 牌桌上所有空着的芽点：格子 -> 指向它的那张牌。
+func _open_bud_cells() -> Dictionary:
+	var out := {}
+	for bd in Growth.bud_report(run.tree, run.ctx()):
+		if bd.status == &"open" and not out.has(bd.cell):
+			out[bd.cell] = bd.from
+	return out
+
+
+## 修剪空出芽点的正反馈：新空出的芽点放大冒出，剪口飘出「+N 芽」（短暂出现）。
+func _bud_gain_fx(c: Vector2i, before: Dictionary) -> void:
+	var now := _open_bud_cells()
+	var fresh := []
+	for cell in now:
+		if not before.has(cell):
+			fresh.append({"from": now[cell], "cell": cell})
+	if fresh.is_empty():
+		return
+	board.pop_buds(fresh)
+	var at := board.global_position + board.center_of(c) + Vector2(0, -board.hex_size * 1.2)
+	var txt := "+%d 芽" % fresh.size()
+	if not Game.reduce_motion:
+		_float_label(txt, at, Color("#B7D47A"), 26, 44.0, 1.0)
+		return
+	# 减少动效：不弹不飘，静止显示一下就消失
+	var l := Label.new()
+	l.text = txt
+	l.add_theme_font_size_override("font_size", 24)
+	l.add_theme_color_override("font_color", Color("#B7D47A"))
+	l.add_theme_color_override("font_outline_color", Color(Palette.INK, 0.9))
+	l.add_theme_constant_override("outline_size", 8)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fly_layer.add_child(l)
+	l.reset_size()
+	l.position = at - l.size * 0.5
+	var tw := l.create_tween()
+	tw.tween_interval(1.0)
+	tw.tween_callback(l.queue_free)
 
 
 ## 数字变化时滚动过去，静止时不动。
@@ -968,30 +1219,65 @@ func _on_hover_cleared() -> void:
 	board.highlight = {}
 	board.delta = {}
 	board.ghost_type = &""
+	board.ghost_alert = false
 	board.set_trace(BoardView.NO_CELL)
 	board.set_chain("")
 	board.queue_redraw()
 	_refresh_hint()
 
 
+func _toggle_shed() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
+	if tut != null or board.is_animating():
+		return
+	if not shed_mode and not run.can_shed():
+		return
+	shed_mode = not shed_mode
+	sel = -1
+	prune_mode = false
+	_cancel_transplant()
+	_refresh()
+
+
+## 疏枝：弃掉第 i 张手牌；成功后直接进入修剪模式，用掉送的那次修剪。
+func _shed(i: int) -> void:
+	shed_mode = false
+	if not run.shed(i):
+		_refresh()
+		return
+	Game.sfx(&"prune")
+	_hand_sig = ""
+	sel = -1
+	prune_mode = run.can_prune()
+	flash = {}
+	_after_action()
+
+
 func _toggle_prune() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if not run.can_prune() and not prune_mode:
 		return
 	if tut and not tut.can_prune_mode() and not prune_mode:
 		return
 	prune_mode = not prune_mode
+	shed_mode = false
 	sel = -1
 	_cancel_transplant()
 	_refresh()
 
 
 func _toggle_transplant() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if transplant_mode:
 		_cancel_transplant()
 	elif run.can_transplant() and (tut == null or tut.is_free()):
 		transplant_mode = true
 		transplant_from = BoardView.NO_CELL
 		prune_mode = false
+		shed_mode = false
 		sel = -1
 	_refresh()
 
@@ -1002,6 +1288,8 @@ func _cancel_transplant() -> void:
 
 
 func _harvest() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if board.is_animating() or tut != null or not run.can_harvest():
 		return
 	sel = -1
@@ -1015,6 +1303,8 @@ func _harvest() -> void:
 
 
 func _redraw() -> void:
+	if _auto_running:  # 连续脉动期间只放行停止按钮
+		return
 	if tut and not tut.is_free():
 		return
 	if run.redraw():
@@ -1025,7 +1315,7 @@ func _redraw() -> void:
 
 
 func _end_turn() -> void:
-	if board.is_animating() or (tut and not tut.can_end_turn()):
+	if board.is_animating() or (tut and not tut.can_end_turn()) or (_auto_running and not _auto_step):
 		return
 	var snap := run.tree.copy()
 	last_sheet = run.explained()
@@ -1045,6 +1335,9 @@ func _end_turn() -> void:
 	prune_mode = false
 	_cancel_transplant()
 	flash = res.contrib.duplicate()
+	if _auto_running:
+		await _auto_pulse_fx(res)
+		return
 	hand_view.draw_delay = board.pulse_duration(snap)
 	if not Game.reduce_motion:
 		_score_shown = before
@@ -1065,6 +1358,129 @@ func _end_turn() -> void:
 			await get_tree().process_frame
 			guard += 1
 		await _score_finale(res, before + res.total, target_before)
+		if not is_inside_tree():
+			return
+	match run.phase:
+		RunState.Phase.LOST:
+			Game.sfx(&"lose")
+		RunState.Phase.REWARD, RunState.Phase.RELIC, RunState.Phase.WON:
+			Game.sfx(&"win")
+	_show_phase_modal()
+	_new_turn_pulse_note(res.total)
+
+
+## 新回合开头：脉动后末梢成熟、养分和回合加成变了，「下次脉动预计」和刚结算的分数不同——
+## 在右栏数字旁飘一句、提示条写一句，标清这是回合之间的变化，不是放牌预览算错了。
+func _new_turn_pulse_note(last_total: int) -> void:
+	if run.phase != RunState.Phase.PLAY or not is_inside_tree():
+		return
+	var now := run.preview().total
+	if now == last_total:
+		return
+	var txt := new_turn_text(last_total, now)
+	if tut == null and hint_level != HintLevel.WARN:  # 不盖掉新手指导和卡死之类的警告
+		_set_hint(txt + "：末梢成熟、养分和回合加成变化后重新算的。")
+	# 飘在「下次脉动预计」框的上沿外面，不压住框里的字
+	var plaque := (lbl_pulse.get_parent().get_parent() as Control).get_global_rect()
+	_float_label(txt, Vector2(plaque.get_center().x, plaque.position.y - 18.0),
+		Palette.GOLD.lightened(0.35) if now > last_total else Palette.TERRA.lightened(0.2), 20, 22.0, 1.8)
+
+
+static func new_turn_text(last_total: int, now: int) -> String:
+	return "新回合 · 下次脉动 " + pulse_change_text(last_total, now)
+
+
+# ---------- 连续脉动到季末 ----------
+
+func _refresh_auto() -> void:
+	if b_auto == null:
+		return
+	if _auto_running:
+		b_auto.visible = true
+		b_auto.disabled = false
+		b_auto.text = "停止连续脉动"
+		b_auto.theme_type_variation = &""
+		auto_note.visible = false
+		return
+	var show := tut == null and AutoPulse.offered(run)
+	b_auto.visible = show
+	if not show:
+		_auto_armed = false
+		auto_note.visible = false
+		return
+	# 预计分只在局面变化时重算（在拷贝上模拟到季末）
+	var key := "%d|%d|%d|%d|%d|%s|%s" % [run.year, run.season, run.turn, run.score, run.sap, AutoPulse.tree_sig(run.tree), ",".join(run.hand.map(func(x): return String(x)))]
+	if key != _auto_key:
+		_auto_key = key
+		_auto_totals = AutoPulse.forecast(run)
+		_auto_armed = false
+	b_auto.disabled = false
+	b_auto.text = "连续脉动到季末（预计 %s）" % AutoPulse.forecast_text(_auto_totals)
+	var exits := AutoPulse.exits(run)
+	var notes: Array[String] = []
+	# 卡死时的出口已经写在顶部提示条里，这里只放二次确认说明，不再重复
+	if _auto_armed and not exits.is_empty():
+		notes.append("再点一次就连续脉动；遇到天灾、枯萎、达标或有牌可打时会停下。")
+	if _auto_totals.size() > 1 and AutoPulse.same(_auto_totals):
+		notes.append("树没有变化，所以每回合得分相同。")
+	lbl_auto.text = "\n".join(notes)
+	auto_note.visible = not notes.is_empty()
+	b_auto.theme_type_variation = &"PrimaryButton" if exits.is_empty() or _auto_armed else &""
+
+
+func _on_auto_pressed() -> void:
+	if _auto_running:
+		_auto_cancel = true
+		return
+	if not AutoPulse.exits(run).is_empty() and not _auto_armed:
+		_auto_armed = true
+		_refresh_auto()
+		return
+	await _auto_pulse()
+
+
+## 逐回合调用现有的 _end_turn（精简动效），遇到 AutoPulse.stop_reason 给出的情况就停。
+func _auto_pulse() -> void:
+	if _auto_running or tut != null or not AutoPulse.offered(run) or board.is_animating():
+		return
+	_auto_running = true
+	_auto_cancel = false
+	_auto_armed = false
+	sel = -1
+	prune_mode = false
+	_cancel_transplant()
+	var why := ""
+	var turn0 := -1
+	while true:
+		turn0 = run.turn
+		var before := AutoPulse.snapshot(run)
+		_auto_step = true
+		await _end_turn()
+		_auto_step = false
+		if not is_inside_tree():
+			return
+		why = AutoPulse.stop_reason(run, before)
+		if why == "" and run.turn == turn0:
+			why = "这一回合没能脉动。"
+		if why != "" or _auto_cancel:
+			break
+	_auto_running = false
+	_auto_key = ""
+	_refresh()
+	if why != AutoPulse.END and run.phase == RunState.Phase.PLAY:
+		hint.text = "连续脉动停下了：" + (why if why != "" else "你按了停止。")
+
+
+## 连续脉动的一拍：牌桌末梢一闪、分数飞字，短暂停顿；减少动效时什么都不播。
+func _auto_pulse_fx(res: Pulse.Result) -> void:
+	_after_action()
+	_build_sheet()
+	if not Game.reduce_motion:
+		board.flash_cells(res.contrib.keys(), Palette.GOLD.lightened(0.2), 0.45)
+		Game.sfx(&"pulse")
+		_float_label("+" + Pulse.big(res.total), _tally_center(), Palette.GOLD.lightened(0.3), 34, 40.0, 0.6)
+		_punch(lbl_score, 1.2)
+		await get_tree().create_timer(0.5).timeout
 		if not is_inside_tree():
 			return
 	match run.phase:
@@ -1553,6 +1969,8 @@ func _unhandled_input(e: InputEvent) -> void:
 				board.reset_view()
 		KEY_R:
 			_redraw()
+		KEY_S:
+			_toggle_shed()
 		KEY_L:
 			_toggle_log()
 		KEY_H:
@@ -1560,6 +1978,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		KEY_ESCAPE:
 			sel = -1
 			prune_mode = false
+			shed_mode = false
 			_cancel_transplant()
 			_refresh()
 		_:
@@ -1619,7 +2038,11 @@ func _toast(msgs: Array[String]) -> void:
 func _show_phase_modal() -> void:
 	match run.phase:
 		RunState.Phase.REWARD when tut != null:
-			_finish_tutorial_modal()
+			# 春季结束：先分页看规则小结（气泡卡，名词可悬停），看完再弹完成窗
+			if tut.summary_done():
+				_finish_tutorial_modal()
+			else:
+				tut.begin_summary()
 		RunState.Phase.REWARD when run.legend_reward:
 			var btns: Array = []
 			for i in run.reward_options.size():
@@ -1794,7 +2217,7 @@ func _relic_button(b: Dictionary) -> Button:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(row)
 	var art := ArtView.new()
-	art.art_id = rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.custom_minimum_size = Vector2(76, 76)
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1887,7 +2310,7 @@ func _relic_gain_fx(rid: StringName) -> void:
 		return
 	modal.visible = false
 	var art := ArtView.new()
-	art.art_id = rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.size = Vector2(96, 96)
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1993,6 +2416,8 @@ func _tut_continue() -> void:
 		return
 	tut.next(run)
 	_refresh()
+	if tut.summary_done() and run.phase == RunState.Phase.REWARD:
+		_finish_tutorial_modal()
 
 
 ## 按当前状态重算这一拍，更新气泡卡、聚光目标和顶部提示栏。
@@ -2006,7 +2431,7 @@ func _refresh_tutorial() -> void:
 		_tut_action = ""
 		coach.hide_beat()
 		return
-	var key := "%d|%s|%s" % [tut.step, bt.action, bt.target]
+	var key := "%d|%d|%s|%s" % [tut.step, tut.summary_page, bt.action, bt.target]
 	if key == _tut_beat_key:
 		return
 	var first := _tut_beat_key == ""
@@ -2014,7 +2439,7 @@ func _refresh_tutorial() -> void:
 	_tut_target = bt.target
 	_tut_action = CoachMark.plain(bt.action)
 	var terms := tut.take_new_terms([bt.action, bt.why])
-	coach.show_beat("新手指导 · 第 %d / %d 步" % [tut.step + 1, tut.steps.size()], bt.action, bt.why, terms, bt.cont)
+	coach.show_beat(tut.progress_text(), bt.action, bt.why, terms, bt.cont)
 	# 指到牌桌上的东西时让它们闪一下
 	var cells := _tut_cells(bt.target)
 	if not cells.is_empty() and not bt.target == "cells":
@@ -2031,6 +2456,11 @@ func _tut_cells(target: String) -> Array:
 		out.append(TreeModel.SEED_KEY)
 	elif target == "tips":
 		out.append_array(board.pulse.tip_list if board.pulse else [])
+	elif target == "ends":
+		# 没有芽点的牌（果、藤……）：接上它们，这根枝就封死了
+		for n: TreeNode in run.tree.nodes.values():
+			if not n.is_seed() and Growth.ports_of(n, run.ctx()).is_empty():
+				out.append(n.key)
 	elif target == "cells":
 		out.append_array(_targets().keys())
 	elif target.begins_with("node:"):
@@ -2078,20 +2508,9 @@ func _tut_rects(target: String) -> Array:
 func _finish_tutorial_modal() -> void:
 	if coach:
 		coach.hide_beat()
+	# 规则已经在前面的小结里分页讲过，这里只收尾
 	_open_modal("新手指导完成",
-		"你已经学会了神树的全部基本操作。正式对局里还有这些：
-"
-		+ "· 一局三年，每年春夏秋冬四季加一个天灾季，每季要达到目标分数，否则神树停止生长。
-"
-		+ "· 季节各有特性：春多抽一张、夏多放一张、秋末端牌 ×1.5、冬季末最老的末梢会枯萎。
-"
-		+ "· 每季达标后三选一加一张新牌，然后进集市花养分买牌、刻年轮、改造土地；度过天灾后还能选一件器物。
-"
-		+ "· 土地有沃土（+2）、岩石（不能长）、泉眼（相邻末梢 +2）。
-"
-		+ "· 树的形状还能组成长茎、星芒、闭环、对称等牌型，带来额外倍率。
-"
-		+ "三年之后，神树成年。",
+		"你已经学会了神树的全部基本操作。三年之后，神树成年。\n忘了规则可以按 H 查看，名词解释在图鉴的「规则与名词」里。",
 		[{"label": "开始新的一局", "fn": _tutorial_to_new_run, "primary": true},
 		 {"label": "返回主菜单", "fn": _skip_tutorial}])
 

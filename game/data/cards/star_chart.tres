@@ -15,5 +15,5 @@ price = 7
 rarity = 1
 family = Array[StringName]([&"star"])
 keywords = Array[StringName]([&"timing"])
-desc = "末端；整树总分 ×(1 + 0.06×牌桌上的星辰牌数)，多张星图叠乘"
-star_total_mult = 0.06
+desc = "末端；整树总分 ×(1 + 0.04×牌桌上的星辰牌数)，多张星图叠乘"
+star_total_mult = 0.035

@@ -227,7 +227,7 @@ func _select_card(id: StringName) -> void:
 	var st := Game.profile.card_stats(id)
 	var stat_line := "【收藏】还没有在对局里用过。"
 	if not st.is_empty():
-		stat_line = "【收藏】最高单次贡献 %d · 出场 %d 局" % [int(st.get("best", 0)), int(st.get("runs", 0))]
+		stat_line = "【收藏】最高单次贡献 %s · 出场 %d 局" % [Pulse.big(float(st.get("best", 0))), int(st.get("runs", 0))]
 	rules_l.text = "%s\n牌面：%s\n\n%s\n%s" % [def.tag_line(), def.desc, CardDemo.rules_text(def), stat_line]
 	_rebuild_controls(def)
 	_render_card_demo()
@@ -275,7 +275,7 @@ func _render_card_demo() -> void:
 	var def := Cards.get_def(current)
 	var cmp := ""
 	if current != &"stem":
-		cmp = "\n这棵树放%s时得 %d 分；换成%s得 %d 分。" % [def.display_name, with_me, "茎" if not def.is_graft() else "不放", as_stem]
+		cmp = "\n这棵树放%s时得 %s 分；换成%s得 %s 分。" % [def.display_name, Pulse.big(with_me), "茎" if not def.is_graft() else "不放", Pulse.big(as_stem)]
 	note_l.text = "%s 本回合得分 %s。%s\n把鼠标移到牌上，看养分怎样一步步流过来。" % [d.note, Pulse.big(res.total), cmp]
 	_show_focus_chain(res, tree)
 	board.play_pulse(tree, res, false)
@@ -303,19 +303,19 @@ func _path_text(res: Pulse.Result, tree: TreeModel, k: Vector2i) -> String:
 	for p in path:
 		var n := tree.at(p)
 		if n.is_seed():
-			parts.append("树心 %d" % res.out[p])
+			parts.append("树心 %s" % Pulse.big(res.out[p]))
 		else:
 			var ops: Array[String] = []
 			var tr: Array = res.trace[p]
 			for st in (tr if n.def().is_graft() else tr.slice(1)):
 				ops.append(String(st.op))
-			parts.append("%s %s = %d" % [n.def().display_name, " ".join(ops), res.out[p]])
+			parts.append("%s %s = %s" % [n.def().display_name, " ".join(ops), Pulse.big(res.out[p])])
 	var s := " → ".join(parts)
 	if res.tips.has(k):
 		var tt: Array = res.tip_trace[k]
 		for st in tt.slice(1):
 			s += " → %s %s" % [st.label, st.op]
-		s += "，收获 %d" % res.contrib[k]
+		s += "，收获 %s" % Pulse.big(res.contrib[k])
 	return s
 
 
@@ -406,9 +406,10 @@ func _show_terms() -> void:
 	tab_cards.theme_type_variation = &""
 	tab_combos.theme_type_variation = &""
 	_clear_list()
-	for i in Glossary.TERMS.size():
+	var terms := Glossary.terms()
+	for i in terms.size():
 		var b := Button.new()
-		b.text = Glossary.TERMS[i].name
+		b.text = terms[i].name
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.add_theme_font_size_override("font_size", 22)
 		b.pressed.connect(_select_term.bind(i))
@@ -417,7 +418,7 @@ func _show_terms() -> void:
 
 
 func _select_term(i: int) -> void:
-	var term: Dictionary = Glossary.TERMS[i]
+	var term: Dictionary = Glossary.terms()[i]
 	for j in list_box.get_child_count():
 		var b := list_box.get_child(j)
 		if b is Button:
@@ -443,7 +444,7 @@ func _select_term(i: int) -> void:
 	board.ctx = CardDemo.ctx()
 	board.node_pick = pick
 	board.set_state(tree, res, {}, false, {})
-	note_l.text = "蓝色虚线框标出了这一条说的牌。本回合得分 %d。把鼠标移到牌上看算式。" % res.total if not pick.is_empty() else "本回合得分 %d。把鼠标移到牌上看算式。" % res.total
+	note_l.text = "蓝色虚线框标出了这一条说的牌。本回合得分 %s。把鼠标移到牌上看算式。" % Pulse.big(res.total) if not pick.is_empty() else "本回合得分 %s。把鼠标移到牌上看算式。" % Pulse.big(res.total)
 	_show_focus_chain(res, tree)
 
 

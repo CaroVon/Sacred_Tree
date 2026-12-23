@@ -25,7 +25,7 @@ var tree: TreeModel
 var deck: Array[StringName] = []
 var discard: Array[StringName] = []
 var hand: Array[StringName] = []
-## 与 hand 平行：为真表示这张牌是本回合剪下/退回的，下回合才能打出。
+## 与 hand 平行：为真表示这张牌是本回合剪下/退回的，下回合才能打出（卡死时的修剪例外，见 stuck_prune_ready()）。
 var hand_fresh: Array[bool] = []
 ## 燃尽的牌：本季移出，季初回到牌组。
 var exhausted: Array[StringName] = []
@@ -78,6 +78,11 @@ var history: Array = []
 var best_pulse: Dictionary = {}
 var best_tip: Dictionary = {}
 var stuck_turns: int = 0
+## 疏枝（卡死时的出口）：本季是否已用过；本回合是否还留着疏枝给的那次修剪（它没有堆肥桶加成）。
+var shed_used: bool = false
+var shed_prune: bool = false
+## 卡死修剪：本回合是否已用过「卡死时剪下的牌本回合可再打」（每回合限 1 次）。
+var stuck_prune_used: bool = false
 ## 本局累计无牌可打的回合数（复盘用）与上一季的超额档位（界面显示）。
 var stuck_total: int = 0
 var last_overkill: int = 0
@@ -178,6 +183,25 @@ func explained(t: TreeModel = null) -> Pulse.Result:
 	return Pulse.resolve(t if t else tree, c)
 
 
+## 打出第 i 张手牌之后的计分上下文：和 place() 一样先扣掉出牌费（养分会影响 sap_add / sap_mul / pulse_cost 的牌）。
+## 放牌预览都用它，这样「下次脉动 A → B」里的 B 就是放下后右栏「下次脉动预计」和结束回合实得的分数。
+func ctx_after_play(i: int) -> Pulse.Context:
+	var c := ctx()
+	if i >= 0 and i < hand.size():
+		c.sap = sap - Cards.get_def(hand[i]).play_cost
+	return c
+
+
+## 放下第 i 张手牌到 k 之后的带算式预览（界面解释用）；不能放返回 null。
+func explained_place(i: int, k: Vector2i) -> Pulse.Result:
+	var t := tree_after_place(i, k)
+	if t == null:
+		return null
+	var c := ctx_after_play(i)
+	c.explain = true
+	return Pulse.resolve(t, c)
+
+
 ## 放下第 i 张手牌到 k 之后的树（不修改当前状态）；不能放返回 null。
 func tree_after_place(i: int, k: Vector2i) -> TreeModel:
 	var info: Growth.Target = targets_for_hand(i).get(k)
@@ -250,6 +274,44 @@ func can_prune() -> bool:
 	return phase == Phase.PLAY and prunes > 0 and tree.size() > 1
 
 
+## 疏枝：手牌全部打不出时，可弃 1 张手牌换 1 养分，并获得本回合 1 次免费修剪；每季限 1 次。
+## c 为计分规则（默认当前规则）；原型规则（Pulse.Context.prototype）下不生效。
+func can_shed(c: Pulse.Context = null) -> bool:
+	if c == null:
+		c = ctx()
+	return c.relief and not shed_used and hand_stuck()
+
+
+## 疏枝：弃掉第 i 张手牌（进弃牌堆），+Rules.SHED_SAP 养分，本回合修剪次数 +1。
+func shed(i: int) -> bool:
+	if i < 0 or i >= hand.size() or not can_shed():
+		return false
+	var t := _remove_hand(i)
+	discard.append(t)
+	sap += Rules.SHED_SAP
+	prunes += 1
+	shed_used = true
+	shed_prune = true
+	add_log("疏枝：弃掉%s，得 %d 养分，本回合多 1 次修剪" % [Cards.get_def(t).display_name, Rules.SHED_SAP])
+	changed.emit()
+	return true
+
+
+## 卡死修剪：手牌全部打不出时（与疏枝同口径：hand_stuck()）的这次修剪，剪下的牌不标「刚剪下」，
+## 本回合就能重新打出；每回合限 1 次（防止故意封死芽点白拿一次重排）。原型规则下不生效。
+func stuck_prune_ready(c: Pulse.Context = null) -> bool:
+	if c == null:
+		c = ctx()
+	return c.relief and not stuck_prune_used and hand_stuck()
+
+
+## 这次修剪是否用的是疏枝给的那次（按最后一次算）：它没有堆肥桶加成，疏枝不和堆肥桶叠加。
+func prune_compost_extra() -> int:
+	if shed_prune and prunes <= 1:
+		return 0
+	return compost_extra()
+
+
 func can_redraw() -> bool:
 	return phase == Phase.PLAY and sap >= Rules.REDRAW_COST and hand_fresh.has(false)
 
@@ -283,14 +345,14 @@ func tree_after_transplant(k: Vector2i, to: Vector2i) -> TreeModel:
 	return t
 
 
-## 假装放下第 i 张手牌，返回下次脉动的总分；不能放返回 -1。
+## 假装放下第 i 张手牌，返回下次脉动的总分（已扣出牌费，与放下后的 preview().total 一致）；不能放返回 -1。
 func preview_place(i: int, k: Vector2i) -> int:
 	var info: Growth.Target = targets_for_hand(i).get(k)
 	if info == null:
 		return -1
 	var t := tree.copy()
 	Growth.place(t, hand[i], k, info)
-	return Pulse.resolve(t, ctx()).total
+	return Pulse.resolve(t, ctx_after_play(i)).total
 
 
 ## 返回 {count, gain, total}；不能剪返回空字典。
@@ -302,7 +364,138 @@ func preview_prune(k: Vector2i) -> Dictionary:
 	Growth.remove_set(t, set)
 	var c := ctx()
 	c.tip_bonus += Growth.prune_tip_bonus(tree, set)
-	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, compost_extra()), "total": Pulse.resolve(t, c).total}
+	return {"count": set.size(), "gain": Growth.prune_gain(tree, set, prune_compost_extra()), "total": Pulse.resolve(t, c).total}
+
+
+## 修剪决策预览：每个现在能剪的格子一条，只给客观数据（不修改状态）。
+## 每条：{k 格子, count 剪掉张数, before/after 下次脉动 A→B, loss = before − after（负数表示剪了反而涨）,
+##        gain 得到的养分（与 prune() 实得一致）, buds_before/buds_after 空芽点, buds_freed = after − before,
+##        playable_next 下回合手里能打出的张数（现有手牌 + 剪下回手的牌，按剪后的牌桌和剪后的养分算；不含新抽的牌）,
+##        plays_next 下回合的出牌次数, live 剪下的牌本回合就能再打（卡死修剪，见 stuck_prune_ready()）,
+##        fork_room 剪后能长出分叉（某个空芽点放一张「分叉」，两个芽点都有地方长：治直链不留分叉）}。
+## 排序（公开的推荐公式）：min(playable_next, plays_next) 多的在前（能打满就不再多算）→ 能长出分叉的在前
+##   → loss 小的在前 → gain 多的在前 → 坐标 (x, y) 小的在前。
+## 第一条就是推荐格。不能剪时返回空数组。
+func prune_advice() -> Array:
+	var out: Array = []
+	if not can_prune():
+		return out
+	var c := ctx()
+	var before := Pulse.resolve(tree, c).total
+	var pr := preview()
+	var buds_before := free_buds()
+	var plays_next := Rules.plays_per_turn(season)
+	var live := stuck_prune_ready(c)
+	var fork_def := Cards.get_def(&"fork")
+	for n: TreeNode in tree.nodes.values():
+		if n.is_seed():
+			continue
+		var set := Growth.subtree(tree, n.key)
+		var tip := Growth.prune_tip_bonus(tree, set)
+		var c2 := ctx()
+		c2.tip_bonus += tip
+		# 与 prune() 一致：剪下时的流出按加上落叶加成后的预览来折算
+		var gain := _prune_sap(set, pr if tip == 0 else Pulse.resolve(tree, c2))
+		var t := tree.copy()
+		Growth.remove_set(t, set)
+		var res_after := Pulse.resolve(t, c2)
+		var after := res_after.total
+		var cards: Array[StringName] = hand.duplicate()
+		for x in set:
+			if not tree.at(x).def().exhaust_on_prune:
+				cards.append(tree.at(x).type)
+		var sap_after := sap + gain
+		var can_by_type := {}
+		var playable := 0
+		for ty in cards:
+			if not can_by_type.has(ty):
+				var d := Cards.get_def(ty)
+				can_by_type[ty] = sap_after >= d.play_cost and _fits(t, d, c2, res_after)
+			if can_by_type[ty]:
+				playable += 1
+		var buds_after := _grow_cells(t, Cards.get_def(&"stem"), c2).size()
+		out.append({"k": n.key, "count": set.size(), "before": before, "after": after, "loss": before - after,
+			"gain": gain, "buds_before": buds_before, "buds_after": buds_after,
+			"buds_freed": buds_after - buds_before, "playable_next": playable, "plays_next": plays_next,
+			"live": live, "fork_room": _fork_room(t, fork_def, c2)})
+	out.sort_custom(_advice_better)
+	return out
+
+
+## 某张牌在树 t 上是否有能放的格子（与 Growth.targets_for(...) 非空等价，但非嫁接牌不必重算脉动）。
+## pulse 为 t 的脉动结果（嫁接牌判断父牌要用）。
+static func _fits(t: TreeModel, d: CardDef, c: Pulse.Context, pulse: Pulse.Result) -> bool:
+	if not d.is_graft():
+		return not _grow_cells(t, d, c).is_empty()
+	for cell in Hex.all_cells(t.radius):
+		if not Growth.can_grow_on(t, cell):
+			continue
+		var ps := 0
+		for nb in Hex.neighbors(cell):
+			if Growth.graft_parent_ok(t, d, nb, pulse):
+				ps += 1
+		if ps >= d.graft_min:
+			return true
+	return false
+
+
+## 非嫁接牌在树 t 上能放的格子集合（与 Growth.targets_for 的键相同）。
+static func _grow_cells(t: TreeModel, d: CardDef, c: Pulse.Context) -> Dictionary:
+	var out := {}
+	for n: TreeNode in t.nodes.values():
+		if d.min_depth > 0 and n.depth + 1 < d.min_depth:
+			continue
+		for dir in Growth.ports_of(n, c):
+			var cell: Vector2i = n.key + Hex.DIRS[dir]
+			if Growth.can_grow_on(t, cell):
+				out[cell] = true
+	return out
+
+
+## 树 t 上是否有空芽点能放下 fork_def（分叉），并且它的芽点至少有 2 个指向能长牌的空格。
+static func _fork_room(t: TreeModel, fork_def: CardDef, c: Pulse.Context) -> bool:
+	for n: TreeNode in t.nodes.values():
+		for dir in Growth.ports_of(n, c):
+			var cell: Vector2i = n.key + Hex.DIRS[dir]
+			if not Growth.can_grow_on(t, cell):
+				continue
+			var room := 0
+			for p in fork_def.ports:
+				var nb: Vector2i = cell + Hex.DIRS[(dir + p + 6) % 6]
+				if Growth.can_grow_on(t, nb):
+					room += 1
+			if room >= 2:
+				return true
+	return false
+
+
+static func _advice_better(a: Dictionary, b: Dictionary) -> bool:
+	var pa := mini(a.playable_next, a.plays_next)
+	var pb := mini(b.playable_next, b.plays_next)
+	if pa != pb:
+		return pa > pb
+	if a.fork_room != b.fork_room:
+		return a.fork_room
+	if a.loss != b.loss:
+		return a.loss < b.loss
+	if a.gain != b.gain:
+		return a.gain > b.gain
+	var ka: Vector2i = a.k
+	var kb: Vector2i = b.k
+	return ka.x < kb.x if ka.x != kb.x else ka.y < kb.y
+
+
+## 剪掉 set 实得的养分（基础 + 堆肥桶 + 剪下时按流出折算的部分）；pr 为剪之前的脉动预览。
+func _prune_sap(set: Dictionary, pr: Pulse.Result) -> int:
+	var gain := Growth.prune_gain(tree, set, prune_compost_extra())
+	for x in set:
+		gain += mini(int(floor(int(pr.out.get(x, 0)) * tree.at(x).def().prune_out_sap)), Rules.PRUNE_OUT_SAP_CAP)
+	return gain
+
+
+## 任意一棵树上空着的芽点数（与 free_buds() 同一口径）。
+func free_buds_of(t: TreeModel) -> int:
+	return Growth.targets_for(t, &"stem", ctx()).size()
 
 
 # ---------- 回合内行动 ----------
@@ -370,12 +563,17 @@ func place(i: int, k: Vector2i) -> bool:
 
 
 ## 剪掉一张牌和它后面的所有枝，返回得到的养分；失败返回 -1。
-## 剪下的牌直接回到手牌（下回合才能打出），燃尽的牌本季移出；超过手牌上限则进入弃牌阶段。
+## 剪下的牌直接回到手牌（下回合才能打出；卡死时的修剪本回合就能再打，每回合 1 次），
+## 燃尽的牌本季移出；超过手牌上限则进入弃牌阶段。
 func prune(k: Vector2i) -> int:
 	if not can_prune() or k == TreeModel.SEED_KEY or not tree.has(k):
 		return -1
+	# 先判卡死（剪之前的手牌与牌桌）
+	var live := stuck_prune_ready()
 	var set := Growth.subtree(tree, k)
-	var gain := Growth.prune_gain(tree, set, compost_extra())
+	var gain := Growth.prune_gain(tree, set, prune_compost_extra())
+	if shed_prune and prunes <= 1:
+		shed_prune = false
 	next_tip_bonus += Growth.prune_tip_bonus(tree, set)
 	var pr := preview()
 	var release_x := 0.0
@@ -387,10 +585,14 @@ func prune(k: Vector2i) -> int:
 		var got := release_seals(release_x)
 		if got > 0:
 			add_log("解印：立即释放封存 %d" % got)
-	_remove_to_hand(set)
+	_remove_to_hand(set, live)
 	sap += gain
 	prunes -= 1
-	add_log("修剪 %d 张，得 %d 养分；剪下的牌回到手牌（下回合可用）" % [set.size(), gain])
+	if live:
+		stuck_prune_used = true
+		add_log("修剪 %d 张，得 %d 养分；树长满时剪下的牌本回合就能再打" % [set.size(), gain])
+	else:
+		add_log("修剪 %d 张，得 %d 养分；剪下的牌回到手牌（下回合可用）" % [set.size(), gain])
 	_check_overflow()
 	changed.emit()
 	return gain
@@ -415,14 +617,15 @@ func harvest() -> bool:
 	if not can_harvest():
 		return false
 	var gain := harvest_sap()
-	sap += gain
 	if has_relic(&"timebox"):
 		var left := turns_this_season() - turn + 1
 		for n: TreeNode in tree.nodes.values():
 			if n.stored > 0:
 				n.sealed += left
 	add_log("提前收获：剩余 %d 回合，得 %d 养分" % [turns_this_season() - turn + 1, gain])
+	# 先释放再加养分：复利按释放那一刻的养分算，与收获前看到的预计释放一致
 	release_seals()
+	sap += gain
 	if Rules.is_winter(season):
 		wither(Rules.WINTER_WITHER)
 	_end_season()
@@ -514,6 +717,8 @@ func _reset_turn() -> void:
 	plays = plays_this_turn()
 	prunes = prunes_per_turn()
 	transplants = Rules.TRANSPLANTS + (1 if has_relic(&"cart") else 0)
+	shed_prune = false
+	stuck_prune_used = false
 
 
 # ---------- 冬季与天灾 ----------
@@ -543,6 +748,7 @@ func is_tough_at(n: TreeNode) -> bool:
 func pending_release(extra_mult: float = -1.0) -> int:
 	if extra_mult < 0.0:
 		extra_mult = _break_mult()
+	extra_mult *= compound_mult()
 	var bonus: float = Pulse.SEAL_RES[res_tier(&"seal")] + (0.25 if has_relic(&"signet") else 0.0)
 	var total := 0
 	for n: TreeNode in tree.nodes.values():
@@ -564,6 +770,23 @@ func _break_mult() -> float:
 		if not n.is_seed() and n.def().release_on_prune > 0.0:
 			return Rules.BREAK_PASSIVE_MULT
 	return 1.0
+
+
+## 复利（封金匣在牌桌上）：所有封存释放 ×(1 + COMPOUND_PER_SAP × min(当前养分, COMPOUND_SAP_CAP))。
+## 与解印的倍率相乘；c 为计分规则（默认当前规则），原型规则下不生效。
+func compound_mult(c: Pulse.Context = null) -> float:
+	var on_board := false
+	for n: TreeNode in tree.nodes.values():
+		if not n.is_seed() and n.def().compound:
+			on_board = true
+			break
+	if not on_board:
+		return 1.0
+	if c == null:
+		c = ctx()
+	if not c.compound:
+		return 1.0
+	return 1.0 + Rules.COMPOUND_PER_SAP * mini(maxi(sap, 0), Rules.COMPOUND_SAP_CAP)
 
 
 func release_seals(extra_mult: float = -1.0) -> int:
@@ -752,13 +975,14 @@ func _burn(set: Dictionary) -> void:
 	sap += mint * set.size()
 
 
-## 离开牌桌的牌回到手牌（标记为下回合可用；牌桌上有凤凰羽时当回合可用）；燃尽的牌本季移出。
-func _remove_to_hand(set: Dictionary) -> void:
+## 离开牌桌的牌回到手牌（标记为下回合可用；牌桌上有凤凰羽、或 live 为真（卡死修剪）时当回合可用）；
+## 燃尽的牌本季移出。
+func _remove_to_hand(set: Dictionary, live: bool = false) -> void:
 	var list: Array[TreeNode] = []
 	for x in set:
 		list.append(tree.at(x))
 	list.sort_custom(func(a: TreeNode, b: TreeNode): return a.order < b.order)
-	var fresh := not phoenix_on_board()
+	var fresh := not live and not phoenix_on_board()
 	_burn(set)
 	for n in list:
 		if n.def().exhaust_on_prune:
@@ -876,9 +1100,9 @@ func _ensure_branch_reward(pool: Array[StringName]) -> void:
 func _loss_reason() -> String:
 	var gap := target() - score
 	if stuck_turns >= 2:
-		return "本季有 %d 个回合一张牌都打不出去（没有空芽点）。树长满时，可以修剪、移栽，或在集市给牌加芽点。" % stuck_turns
+		return "本季累计有 %d 个回合（不一定连续）一张牌都打不出去（没有空芽点）。树长满时，可以修剪、移栽，或在集市给牌加芽点（末端牌也能加芽点）。" % stuck_turns
 	if gap <= target() / 10:
-		return "只差 %s（%d%%）。提前一回合再搭一个嫁接点，或者用养分重抽，可能就过了。" % [Pulse.big(gap), int(round(100.0 * gap / maxf(1.0, target())))]
+		return "本季累计只差 %s（%d%%）。提前一回合再搭一个嫁接点，或者用养分重抽，可能就过了。" % [Pulse.big(gap), int(round(100.0 * gap / maxf(1.0, target())))]
 	if Rules.is_calamity(season):
 		return "天灾季只有 %d 个回合，目标却不低于冬季。下次在冬季给核心牌刻「坚韧」，或者留一个能当回合补救的嫁接点。" % turns_this_season()
 	return "这一季的目标比上一季高了很多，树的成长没跟上。下一局试着更早搭出第二、第三个嫁接点。"
@@ -1128,6 +1352,7 @@ func _start_season() -> void:
 	calamity_removed = 0
 	calamity_hand_bonus = 0
 	stuck_turns = 0
+	shed_used = false
 	if has_relic(&"tongs"):
 		heat += 5
 	phase = Phase.PLAY
@@ -1244,7 +1469,13 @@ func owned_counts() -> Dictionary:
 
 ## 牌桌上空着、能长新牌的芽点数（按一张普通的茎来数）。
 func free_buds() -> int:
-	return Growth.targets_for(tree, &"stem", ctx()).size()
+	return free_buds_after(tree)
+
+
+## 任意一棵树（例如放牌预览后的树）上的空芽点数，数法与 free_buds() 相同。
+## 注意按「茎」来数：有最小深度要求的牌实际能放的位置可能更少。
+func free_buds_after(t: TreeModel) -> int:
+	return Growth.targets_for(t, &"stem", ctx()).size()
 
 
 ## 手里有牌、但一张都打不出去（且还有出牌次数）。
@@ -1468,7 +1699,9 @@ func to_dict() -> Dictionary:
 		"market_discount": market_discount, "bonus_transplants": bonus_transplants,
 		"calamity_removed": calamity_removed, "calamity_hand_bonus": calamity_hand_bonus,
 		"history": history.duplicate(true), "best_pulse": best_pulse.duplicate(), "best_tip": best_tip.duplicate(),
-		"stuck_turns": stuck_turns, "stuck_total": stuck_total, "loss_reason": loss_reason,
+		"stuck_turns": stuck_turns, "stuck_total": stuck_total,
+		"shed_used": shed_used, "shed_prune": shed_prune, "stuck_prune_used": stuck_prune_used,
+		"loss_reason": loss_reason,
 		"log": log_lines.duplicate(),
 	}
 
@@ -1510,6 +1743,9 @@ static func from_dict(d: Dictionary) -> RunState:
 	s.best_tip = _int_dict(d.get("best_tip", {}))
 	s.stuck_turns = int(d.get("stuck_turns", 0))
 	s.stuck_total = int(d.get("stuck_total", 0))
+	s.shed_used = bool(d.get("shed_used", false))
+	s.shed_prune = bool(d.get("shed_prune", false))
+	s.stuck_prune_used = bool(d.get("stuck_prune_used", false))
 	s.loss_reason = String(d.get("loss_reason", ""))
 	s.seen_calamities = _ids(d.seen_calamities)
 	s.market_cards = _ids(d.market_cards)

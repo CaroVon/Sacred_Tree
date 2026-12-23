@@ -3,7 +3,7 @@
 ; 装到当前用户目录，不需要管理员权限；建桌面与开始菜单快捷方式，带卸载。
 
 #ifndef AppVersion
-  #define AppVersion "0.1"
+  #define AppVersion "0.2"
 #endif
 #ifndef SrcDir
   #define SrcDir "..\..\..\dist\win"

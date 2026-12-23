@@ -27,7 +27,9 @@ const OFFER_H := 255.0
 var tabs: TabBar
 var _tab_nodes: Array = []
 ## 集市卖的牌下方写效果说明的高度。
-const OFFER_DESC_H := 128.0
+const OFFER_DESC_H := 176.0
+## 摊位牌说明的字号档：说明栏比季节里的宽裕，先试大号。
+const OFFER_DESC_FS := [20, 19, 18, 17, 16, 15]
 
 var deck_pile: PileView
 var fly_layer: Control
@@ -95,8 +97,10 @@ func _ready() -> void:
 	hint.theme_type_variation = &"SoftLabel"
 	hint.add_theme_color_override("font_color", Palette.INK)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	hint.custom_minimum_size = Vector2(820, 0)
+	hint.add_theme_font_size_override("font_size", 18)
 	hb.add_child(hint)
+	_fit_hint_width.call_deferred()
+	resized.connect(_fit_hint_width)
 
 	# 左下：牌库（买下的牌飞进来）
 	deck_pile = PileView.new()
@@ -231,6 +235,16 @@ func _ready() -> void:
 	_refresh()
 
 
+## 提示丝带的宽度限制在右侧摊位面板的左边，不会伸到面板下面被挡住。
+func _fit_hint_width() -> void:
+	if hint == null:
+		return
+	var panel_left := size.x - PANEL_W - 30.0
+	var w := clampf(panel_left - 36.0 - 32.0 - 24.0, 360.0, 820.0)
+	hint.custom_minimum_size = Vector2(w, 0)
+	hint.size.x = w
+
+
 func _apply_tab() -> void:
 	for pair in _tab_nodes:
 		if is_instance_valid(pair[0]):
@@ -292,7 +306,9 @@ func _refresh() -> void:
 		cv.custom_minimum_size = Vector2(OFFER_W, OFFER_H + OFFER_DESC_H)
 		var price := run.card_price(id)
 		cv.disabled = run.sap < price
-		cv.note = "%d 养分" % price
+		cv.price = price
+		cv.price_ok = not cv.disabled
+		cv.desc_sizes = OFFER_DESC_FS
 		cv.pressed.connect(_buy.bind(i))
 		offers.add_child(cv)
 	if run.market_cards.is_empty():
@@ -319,7 +335,7 @@ func _refresh() -> void:
 		_service("年轮「%s」（%d）：%s" % [info.name, mp, info.desc], run.sap >= mp,
 			pick == Pick.MARK and pick_mark == m, _start_pick.bind(Pick.MARK, m))
 	var low := run.free_buds() < Rules.LOW_BUDS
-	var pb := _service(("★ 推荐（树上只剩 %d 个空芽点）· " % run.free_buds() if low else "") + "芽点（%d）：选一张牌，再选一个方向，给它多加一个芽点（每张最多 %d 个）" % [run.service_price(Rules.PORT_PRICE), Rules.MAX_EXTRA_PORTS],
+	var pb := _service(("★ 推荐（树上只剩 %d 个空芽点）· " % run.free_buds() if low else "") + "芽点（%d）：选一张牌，再选一个方向，给它多加一个芽点（每张最多 %d 个；末端牌也能加芽点）" % [run.service_price(Rules.PORT_PRICE), Rules.MAX_EXTRA_PORTS],
 		run.sap >= run.service_price(Rules.PORT_PRICE), pick == Pick.PORT, _start_pick.bind(Pick.PORT, &""))
 	if low:
 		services.move_child(pb, 0)
@@ -387,8 +403,7 @@ func _relic_offer(i: int) -> Button:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	btn.add_child(row)
 	var art := ArtView.new()
-	var cut := StringName("relic_cut_" + String(rid))
-	art.art_id = cut if CardArt.has(cut) else rid
+	art.art_id = CardArt.relic_art(rid)
 	art.mode = 1
 	art.custom_minimum_size = Vector2(80, 80)
 	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -398,15 +413,30 @@ func _relic_offer(i: int) -> Button:
 	col.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(col)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 10)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(head)
 	var n := Label.new()
-	n.text = "%s　%d 养分" % [r.display_name, run.relic_price(rid)]
+	n.text = r.display_name
 	n.theme_type_variation = &"TitleLabel"
 	n.add_theme_font_size_override("font_size", 20)
 	n.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_child(n)
+	head.add_child(n)
+	# 价签和牌面同一种样式；买不起时土红灰化（装备槽满导致的不可买不算买不起）
+	var tag := PriceTag.new()
+	var rp := run.relic_price(rid)
+	tag.font_size = 18
+	tag.price = rp
+	tag.affordable = run.sap >= rp
+	tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	head.add_child(tag)
 	var d := Label.new()
 	d.text = r.desc
-	d.theme_type_variation = &"SoftLabel"
+	d.theme_type_variation = &"BodyLabel"
+	# 墨色正文，比原来的 SoftLabel 灰字对比度高（数值见提交说明）
+	d.add_theme_color_override("font_color", Palette.INK)
+	d.add_theme_font_size_override("font_size", 17)
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(d)
