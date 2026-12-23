@@ -165,9 +165,14 @@ func test_sealcoin_is_legend() -> void:
 		"描述数值与 Rules 一致：%s" % d.desc)
 
 
+## 复利倍率的期望值（按 Rules 常量算，常量可调）。
+func _cm(sap: int) -> float:
+	return 1.0 + Rules.COMPOUND_PER_SAP * mini(sap, Rules.COMPOUND_SAP_CAP)
+
+
 func test_compound_mult_by_sap() -> void:
 	var s := _compound_run()
-	for pair in [[0, 1.0], [10, 2.0], [20, 3.0], [30, 3.0]]:
+	for pair in [[0, _cm(0)], [10, _cm(10)], [20, _cm(20)], [30, _cm(30)]]:
 		s.sap = pair[0]
 		check(is_equal_approx(s.compound_mult(), pair[1]), "养分 %d → ×%s（实际 ×%s）" % [pair[0], pair[1], s.compound_mult()])
 
@@ -178,9 +183,9 @@ func test_compound_scales_pending_release() -> void:
 	var base := s.pending_release()
 	check(base > 0, "有存量")
 	s.sap = 10
-	check(absi(s.pending_release() - base * 2) <= 1, "养分 10：释放 ×2")
-	s.sap = 25
-	check(absi(s.pending_release() - base * 3) <= 1, "养分超过上限按 20 算：×3")
+	check(absi(s.pending_release() - int(floor(base * _cm(10)))) <= 1, "养分 10：释放 ×%s" % _cm(10))
+	s.sap = Rules.COMPOUND_SAP_CAP + 5
+	check(absi(s.pending_release() - int(floor(base * _cm(Rules.COMPOUND_SAP_CAP)))) <= 1, "养分超过上限按上限算：×%s" % _cm(Rules.COMPOUND_SAP_CAP))
 
 
 func test_compound_needs_sealcoin_on_board() -> void:
@@ -201,7 +206,7 @@ func test_compound_off_under_prototype_rules() -> void:
 	var s := _compound_run()
 	s.sap = 20
 	check_eq(s.compound_mult(Pulse.Context.prototype(1)), 1.0, "原型规则下不生效")
-	check(is_equal_approx(s.compound_mult(), 3.0))
+	check(is_equal_approx(s.compound_mult(), _cm(20)))
 
 
 func test_compound_stacks_with_break() -> void:
@@ -213,11 +218,11 @@ func test_compound_stacks_with_break() -> void:
 	var with_break := s.pending_release()
 	check(absi(with_break - int(floor(base * Rules.BREAK_PASSIVE_MULT))) <= 1, "解印被动 ×%s" % Rules.BREAK_PASSIVE_MULT)
 	s.sap = 20
-	check(absi(s.pending_release() - int(floor(base * Rules.BREAK_PASSIVE_MULT * 3.0))) <= 1, "与解印相乘")
+	check(absi(s.pending_release() - int(floor(base * Rules.BREAK_PASSIVE_MULT * _cm(20)))) <= 1, "与解印相乘")
 	# 剪掉解印：立即释放 ×release_on_prune，再乘复利（按释放那一刻的养分）
 	var x := Cards.get_def(&"seal_break").release_on_prune
 	var expect := s.pending_release(x)
-	check(absi(expect - int(floor(base * x * 3.0))) <= 1, "解印的修剪释放也乘复利")
+	check(absi(expect - int(floor(base * x * _cm(20)))) <= 1, "解印的修剪释放也乘复利")
 	var score0 := s.score
 	check(s.prune(brk.key) >= 0, "prune")
 	check_eq(s.score - score0, expect)

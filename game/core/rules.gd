@@ -15,8 +15,8 @@ const CALAMITY_STAGE := 5
 ## 难度锚点：规划者 bot 有传说通关约 50%，无传说 ≥ 35%。
 const TARGETS := [
 	[87, 220, 550, 1400, 1400],
-	[4100, 15000, 39000, 98000, 98000],
-	[97000, 480000, 1300000, 3300000, 3300000],
+	[6000, 16000, 42000, 110000, 110000],
+	[120000, 480000, 1600000, 5200000, 5200000],
 ]
 const SEASON_NAMES: Array[String] = ["春", "夏", "秋", "冬", "天灾"]
 const TURNS := 5
@@ -59,7 +59,7 @@ const OVERKILL_MAX_TIERS := 3
 const BREAK_PASSIVE_MULT := 1.5
 ## 传说「封金匣」的复利：在牌桌上时，所有封存释放 ×(1 + 每点养分 x × min(养分, 上限))，用释放那一刻的养分。
 ## 描述文字由 tools/cards/make_cards.py 生成，改这里要同步改那边的同名常量。
-const COMPOUND_PER_SAP := 0.1
+const COMPOUND_PER_SAP := 0.12
 const COMPOUND_SAP_CAP := 20
 const RELIC_SELL_RATIO := 0.5
 
